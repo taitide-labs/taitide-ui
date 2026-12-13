@@ -1,6 +1,7 @@
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use nsh_base::input;
+use nsh_core::time::Clock;
 use nsh_engine::{EngineConfig, Points, Root, Size};
 use nsh_testing::Headless;
 
@@ -91,6 +92,7 @@ fn AlertDialogHarness() -> impl IntoElement {
 fn desktop_config(root: Root) -> EngineConfig {
     EngineConfig {
         viewport: Size::new(Points(1280.0), Points(800.0)),
+        clock: Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000)),
         ..EngineConfig::new(root)
     }
 }

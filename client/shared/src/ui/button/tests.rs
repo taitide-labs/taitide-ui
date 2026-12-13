@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::prelude::*;
+use nsh_core::time::Clock;
 use nsh_engine::{EngineConfig, Environment, Idiom, Os};
 use nsh_testing::{DragOptions, Headless, windowed_root};
 
@@ -14,6 +17,7 @@ fn desktop_config() -> EngineConfig {
             idiom: Idiom::Desktop,
             ..Environment::default()
         },
+        clock: Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000)),
         ..EngineConfig::new(windowed_root::<ButtonHarness>())
     }
 }

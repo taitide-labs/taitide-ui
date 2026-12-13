@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::platform::Os;
+use nsh_core::time::Clock;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root};
 
@@ -43,6 +46,7 @@ fn AccordionHost() -> impl IntoElement {
 fn accordion_expands_pill_steps_prev_next_and_closes() {
     let mut config = EngineConfig::new(windowed_root::<AccordionHost>());
     config.environment.os = Os::MacOs;
+    config.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("Shahada").unwrap();
     app.wait_for("Salah").unwrap();
@@ -71,6 +75,7 @@ fn accordion_expands_pill_steps_prev_next_and_closes() {
 fn accordion_escape_dismisses_open_card() {
     let mut config = EngineConfig::new(windowed_root::<AccordionHost>());
     config.environment.os = Os::MacOs;
+    config.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("Shahada").unwrap();
 

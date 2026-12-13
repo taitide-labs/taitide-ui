@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::prelude::*;
+use nsh_core::time::Clock;
 use nsh_engine::{EngineConfig, Points, Size};
 use nsh_testing::{Headless, windowed_root};
 
@@ -44,6 +47,7 @@ fn render_tile_demo_hook_covers_all_21_slugs() {
 fn mono_font_uses_available_system_fallback() {
     let mut cfg = EngineConfig::new(windowed_root::<MonoFontProbe>());
     cfg.viewport = Size::new(Points(400.0), Points(200.0));
+    cfg.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000));
     let mut app = Headless::start(cfg).unwrap();
     app.wait_for("monospace").unwrap();
     assert!(!app.screen().shows("Geist Mono"));

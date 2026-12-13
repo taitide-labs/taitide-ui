@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::platform::Os;
+use nsh_core::time::Clock;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root};
 
@@ -44,6 +47,7 @@ fn UncontrolledSwitchHost() -> impl IntoElement {
 fn switch_toggles_on_press_and_keyboard() {
     let mut config = EngineConfig::new(windowed_root::<SwitchHost>());
     config.environment.os = Os::MacOs;
+    config.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("Notifications").unwrap();
     app.wait_for("Banners and sounds").unwrap();
@@ -59,8 +63,9 @@ fn switch_toggles_on_press_and_keyboard() {
 
 #[test]
 fn uncontrolled_switch_toggles_and_reports_changes() {
-    let mut app =
-        Headless::start(EngineConfig::new(windowed_root::<UncontrolledSwitchHost>())).unwrap();
+    let mut config = EngineConfig::new(windowed_root::<UncontrolledSwitchHost>());
+    config.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000));
+    let mut app = Headless::start(config).unwrap();
     app.wait_for("Airplane Mode").unwrap();
     app.wait_for("Changes: 0").unwrap();
     app.press("role:switch").unwrap();

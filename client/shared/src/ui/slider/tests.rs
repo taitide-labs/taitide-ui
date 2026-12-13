@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::platform::Os;
+use nsh_core::time::Clock;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DragOptions, Headless, windowed_root};
 
@@ -33,6 +36,7 @@ fn UncontrolledSliderHost() -> impl IntoElement {
 fn start_macos(root: nsh_engine::Root) -> Headless {
     let mut config = EngineConfig::new(root);
     config.environment.os = Os::MacOs;
+    config.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000));
     Headless::start(config).unwrap()
 }
 

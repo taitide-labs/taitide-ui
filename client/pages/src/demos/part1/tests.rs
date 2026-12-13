@@ -15,15 +15,13 @@ fn desktop_config(root: Root) -> EngineConfig {
             idiom: Idiom::Desktop,
             ..Environment::default()
         },
+        clock: Clock::manual(SystemTime::UNIX_EPOCH),
         ..EngineConfig::new(root)
     }
 }
 
 fn manual_clock_config(root: Root) -> EngineConfig {
-    EngineConfig {
-        clock: Clock::manual(SystemTime::UNIX_EPOCH),
-        ..desktop_config(root)
-    }
+    desktop_config(root)
 }
 
 fn render_required(slug: &'static str) -> AnyElement {

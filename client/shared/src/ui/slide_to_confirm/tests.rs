@@ -92,7 +92,11 @@ fn slide_snaps_back_before_threshold_and_confirms_then_auto_resets() {
 
 #[test]
 fn slide_stays_locked_when_reset_after_is_zero() {
-    let mut app = Headless::start(EngineConfig::new(Root::of::<LockedSlideHarness>())).unwrap();
+    let mut app = Headless::start(EngineConfig {
+        clock: Clock::manual(SystemTime::UNIX_EPOCH),
+        ..EngineConfig::new(Root::of::<LockedSlideHarness>())
+    })
+    .unwrap();
     app.wait_for("Slide to send").unwrap();
 
     app.drag(

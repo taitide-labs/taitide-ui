@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::prelude::*;
+use nsh_core::time::Clock;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 
@@ -33,7 +36,11 @@ fn TabsHarness() -> impl IntoElement {
 
 #[test]
 fn tabs_switches_selection_and_exposes_tab_semantics() {
-    let mut app = Headless::start(EngineConfig::new(Root::of::<TabsHarness>())).unwrap();
+    let mut app = Headless::start(EngineConfig {
+        clock: Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000)),
+        ..EngineConfig::new(Root::of::<TabsHarness>())
+    })
+    .unwrap();
     app.wait_for("range=week").unwrap();
     assert_eq!(app.screen().count("role:tab").unwrap(), 4);
     assert!(app.screen().selected("role:tab[Week]").unwrap());

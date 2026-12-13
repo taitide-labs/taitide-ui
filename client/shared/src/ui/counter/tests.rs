@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::prelude::*;
+use nsh_core::time::Clock;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 
@@ -51,7 +54,11 @@ fn CounterHarness() -> impl IntoElement {
 
 #[test]
 fn counter_updates_accessible_value_when_signal_changes() {
-    let mut app = Headless::start(EngineConfig::new(Root::of::<CounterHarness>())).unwrap();
+    let mut app = Headless::start(EngineConfig {
+        clock: Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000)),
+        ..EngineConfig::new(Root::of::<CounterHarness>())
+    })
+    .unwrap();
     app.wait_for("label:52.1 km").unwrap();
 
     app.press("id:to-year").unwrap();

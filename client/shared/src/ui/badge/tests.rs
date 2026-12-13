@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::prelude::*;
+use nsh_core::time::Clock;
 use nsh_engine::{EngineConfig, Environment, Idiom, Os, Root};
 use nsh_testing::{Headless, windowed_root};
 
@@ -33,6 +36,7 @@ fn badge_exposes_single_accessible_label_and_responds_to_hover() {
             idiom: Idiom::Desktop,
             ..Environment::default()
         },
+        clock: Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000)),
         ..EngineConfig::new(windowed_root::<BadgeHarness>())
     })
     .unwrap();
@@ -51,6 +55,7 @@ fn badge_respects_reduced_motion() {
             reduce_motion: true,
             ..Environment::default()
         },
+        clock: Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000)),
         ..EngineConfig::new(Root::of::<BadgeHarness>())
     })
     .unwrap();

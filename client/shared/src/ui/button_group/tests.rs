@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::prelude::*;
+use nsh_core::time::Clock;
 use nsh_engine::{EngineConfig, Environment, Idiom, Os};
 use nsh_testing::{Headless, windowed_root};
 
@@ -62,6 +65,7 @@ fn button_group_triggers_actions_and_reveals_label_on_hover() {
             idiom: Idiom::Desktop,
             ..Environment::default()
         },
+        clock: Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000)),
         ..EngineConfig::new(windowed_root::<ButtonGroupHarness>())
     })
     .unwrap();

@@ -1,0 +1,22 @@
+id: require-manual-clock-in-headless
+language: rust
+severity: error
+files:
+  - "client/**/tests.rs"
+  - "client/**/tests/**/*.rs"
+message: "Headless 测试必须配置虚拟时钟 Clock::manual(...)，禁止直接调用 Headless::start(EngineConfig::new(...)) 或在 EngineConfig 结构体字面量中省略 clock 字段"
+rule:
+  any:
+    - pattern: Headless::start(EngineConfig::new($$$ARGS))
+    - all:
+        - kind: struct_expression
+        - has:
+            field: name
+            regex: "^EngineConfig$"
+        - not:
+            has:
+              stopBy: end
+              kind: field_initializer
+              has:
+                field: field
+                regex: "^clock$"

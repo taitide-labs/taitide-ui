@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::prelude::*;
+use nsh_core::time::Clock;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 
@@ -36,7 +39,11 @@ fn CardHarness() -> impl IntoElement {
 
 #[test]
 fn card_renders_frosted_and_clear_children_crisply() {
-    let mut app = Headless::start(EngineConfig::new(Root::of::<CardHarness>())).unwrap();
+    let mut app = Headless::start(EngineConfig {
+        clock: Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000)),
+        ..EngineConfig::new(Root::of::<CardHarness>())
+    })
+    .unwrap();
     app.wait_for("Istanbul").unwrap();
     assert!(app.screen().matches("id:weather-card").unwrap());
     assert!(app.screen().matches("id:schedule-card").unwrap());

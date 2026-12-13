@@ -1,9 +1,15 @@
+use std::time::{Duration, UNIX_EPOCH};
+
+use nsh_core::time::Clock;
 use nsh_engine::{EngineConfig, Points, Root, Size};
 use nsh_testing::Headless;
+
+const FIXED_EPOCH_SECS: u64 = 1_797_000_000;
 
 fn desktop_app() -> Result<Headless, String> {
     let mut cfg = EngineConfig::new(Root::of::<crate::App>());
     cfg.viewport = Size::new(Points(1440.0), Points(900.0));
+    cfg.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(FIXED_EPOCH_SECS));
     Headless::start(cfg).map_err(|err| err.to_string())
 }
 
@@ -115,8 +121,9 @@ fn theme_toggle_switches_appearance() -> Result<(), String> {
 
 #[test]
 fn narrow_viewport_shows_mobile_menu_and_hides_desktop_rails() -> Result<(), String> {
-    let mut app = Headless::start(EngineConfig::new(Root::of::<crate::App>()))
-        .map_err(|err| err.to_string())?;
+    let mut cfg = EngineConfig::new(Root::of::<crate::App>());
+    cfg.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(FIXED_EPOCH_SECS));
+    let mut app = Headless::start(cfg).map_err(|err| err.to_string())?;
     app.wait_for("Introduction")?;
     ensure(
         !app.screen().shows("On this page"),

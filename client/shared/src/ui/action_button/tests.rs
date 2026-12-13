@@ -87,7 +87,11 @@ fn ErrorActionHarness() -> impl IntoElement {
 
 #[test]
 fn action_button_reverts_to_error_label_on_failure() {
-    let mut app = Headless::start(EngineConfig::new(Root::of::<ErrorActionHarness>())).unwrap();
+    let mut app = Headless::start(EngineConfig {
+        clock: Clock::manual(SystemTime::UNIX_EPOCH),
+        ..EngineConfig::new(Root::of::<ErrorActionHarness>())
+    })
+    .unwrap();
     app.wait_for("Publish").unwrap();
     app.press("id:fail-btn").unwrap();
     app.wait_for("Retry publish").unwrap();

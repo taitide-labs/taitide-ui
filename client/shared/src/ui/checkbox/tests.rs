@@ -1,4 +1,7 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use nsh_core::platform::Os;
+use nsh_core::time::Clock;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root};
 
@@ -35,6 +38,7 @@ fn CheckboxHost() -> impl IntoElement {
 fn checkbox_renders_shapes_and_toggles_controlled_and_uncontrolled() {
     let mut config = EngineConfig::new(windowed_root::<CheckboxHost>());
     config.environment.os = Os::MacOs;
+    config.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(1_797_000_000));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("Remember this device").unwrap();
     app.wait_for("Circle").unwrap();
