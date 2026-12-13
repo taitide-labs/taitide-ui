@@ -183,14 +183,12 @@ fn resolve_action_tint(
     }
 }
 
-fn sync_droplet_geometry(ctrl: GlassLayerController, width: f32, height: f32, apart: bool) {
+fn droplet_targets(width: f32, height: f32, apart: bool) -> (f32, f32, f32, f32, f32) {
     let w = width.max(height + 12.0);
     let h = height.max(1.0);
     let unit = (h / 120.0).max(0.05);
     let cap = h;
     let gap = h * DROP_GAP_RATIO;
-    let spec = if apart { DROPLET_OUT } else { DROPLET_IN };
-
     let body_hx = if apart {
         ((w - cap - gap) * 0.5).max(h * 0.5)
     } else {
@@ -201,17 +199,33 @@ fn sync_droplet_geometry(ctrl: GlassLayerController, width: f32, height: f32, ap
     } else {
         0.0
     };
-    let drop_x_du = (w * 0.5 - cap * 0.5) / unit;
+    let drop_x_du = if apart {
+        (w * 0.5 - cap * 0.5) / unit
+    } else {
+        0.0
+    };
+    let drop_r = if apart { DROP_RADIUS_DU } else { 0.0 };
+    let drop_k = if apart { DROP_K_APART } else { DROP_K_MERGED };
+    (body_hx, body_x_du, drop_x_du, drop_r, drop_k)
+}
 
+fn snap_droplet_geometry(ctrl: GlassLayerController, width: f32, height: f32, apart: bool) {
+    let (body_hx, body_x_du, drop_x_du, drop_r, drop_k) = droplet_targets(width, height, apart);
+    ctrl.hx.set(body_hx);
+    ctrl.body_x.set(body_x_du);
+    ctrl.drop_x.set(drop_x_du);
+    ctrl.drop_r.set(drop_r);
+    ctrl.drop_k.set(drop_k);
+}
+
+fn sync_droplet_geometry(ctrl: GlassLayerController, width: f32, height: f32, apart: bool) {
+    let spec = if apart { DROPLET_OUT } else { DROPLET_IN };
+    let (body_hx, body_x_du, drop_x_du, drop_r, drop_k) = droplet_targets(width, height, apart);
     animate_spring(&ctrl.hx, body_hx, spec);
     animate_spring(&ctrl.body_x, body_x_du, spec);
-    animate_spring(&ctrl.drop_x, if apart { drop_x_du } else { 0.0 }, spec);
-    animate_spring(&ctrl.drop_r, if apart { DROP_RADIUS_DU } else { 0.0 }, spec);
-    animate_spring(
-        &ctrl.drop_k,
-        if apart { DROP_K_APART } else { DROP_K_MERGED },
-        spec,
-    );
+    animate_spring(&ctrl.drop_x, drop_x_du, spec);
+    animate_spring(&ctrl.drop_r, drop_r, spec);
+    animate_spring(&ctrl.drop_k, drop_k, spec);
 }
 
 /// Async action pill button with a melting/splitting liquid glass arrow droplet.
@@ -721,7 +735,7 @@ fn build_action_host(
         .on_layout(move |bounds: &Bounds<Points>| {
             bounds_sig.set(*bounds);
             ctrl.sync_layout(bounds);
-            sync_droplet_geometry(
+            snap_droplet_geometry(
                 ctrl,
                 bounds.size.width.0,
                 bounds.size.height.0,
