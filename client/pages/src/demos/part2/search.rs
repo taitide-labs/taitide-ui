@@ -82,18 +82,21 @@ fn SearchDemo() -> impl IntoElement {
         .relative()
         .w_full()
         .min_h(px(300.0))
+        .pt(px(40.0))
         .items_center()
-        .justify_center()
-        .child(stage_grid(13, 7, 40.0, 0.0))
+        .justify_start()
+        .child(stage_grid(13, 7, 40.0, -86.0))
         .child(
-            glass_search(demo_layers())
-                .label("Search")
-                .placeholder(placeholder)
-                .limit(3)
-                .max_w(px(448.0))
-                .on_action(move |action| {
-                    opened.set(Some(action.item_label.to_string()));
-                }),
+            view().w_full().max_w(px(300.0)).child(
+                glass_search(demo_layers())
+                    .label("Search")
+                    .placeholder(placeholder)
+                    .limit(3)
+                    .max_w(px(300.0))
+                    .on_action(move |action| {
+                        opened.set(Some(action.item_label.to_string()));
+                    }),
+            ),
         )
 }
 

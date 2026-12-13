@@ -28,12 +28,23 @@ fn SelectDemo() -> impl IntoElement {
         .h(px(300.0))
         .items_center()
         .justify_center()
-        .child(stage_grid(13, 7, 40.0, 14.0))
+        .child(stage_grid(13, 7, 40.0, 19.0))
         .child(
-            glass_select(options)
-                .label("Delivery")
-                .placeholder("Choose a speed")
-                .test_id("demo-select-delivery"),
+            view()
+                .flex_col()
+                .gap(px(20.0))
+                .w(px(256.0))
+                .child(
+                    tokens::text_body_sm(text("Delivery"))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tokens::foreground),
+                )
+                .child(
+                    glass_select(options)
+                        .accessibility_label("Delivery")
+                        .placeholder("Choose a speed")
+                        .test_id("demo-select-delivery"),
+                ),
         )
 }
 

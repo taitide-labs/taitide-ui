@@ -7,12 +7,12 @@ use taitide_shared::icons::BrandMark;
 #[cfg(test)]
 mod tests;
 
-/// Resolves the monospace font family from `theme.json` with a Geist Mono fallback.
+/// Resolves the monospace font family from `theme.json` with a system monospace fallback.
 pub fn mono_font() -> SharedString {
     theme()
         .font_mono
         .clone()
-        .unwrap_or_else(|| SharedString::from("Geist Mono"))
+        .unwrap_or_else(|| SharedString::from("monospace"))
 }
 
 /// Current minor release displayed in the header and footer.

@@ -107,7 +107,7 @@ fn email_field_box(state: &EmailFormState, submit: Rc<dyn Fn()>) -> impl IntoEle
                 .child(
                     view()
                         .absolute()
-                        .bottom(px(56.0))
+                        .bottom(px(74.0))
                         .left(px(0.0))
                         .px(px(16.0))
                         .child(

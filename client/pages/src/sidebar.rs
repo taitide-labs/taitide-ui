@@ -227,6 +227,7 @@ pub fn docs_sidebar() -> impl IntoElement {
                 view()
                     .flex_col()
                     .gap(px(28.0))
+                    .pb_4()
                     .child(framework_section())
                     .child(get_started_section())
                     .child(components_section())

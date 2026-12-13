@@ -12,6 +12,9 @@ use crate::catalog::{INTRODUCTION_MARKDOWN, mono_font};
 use crate::grid::component_grid;
 use crate::sponsors::doc_sponsors;
 
+#[cfg(test)]
+mod tests;
+
 fn copy_page_button() -> impl IntoElement {
     let copied = signal(false);
     let reset_task = stored(None::<Spawned<()>>);
@@ -164,7 +167,7 @@ fn article_header(markdown_open: Signal<bool>) -> impl IntoElement {
             tokens::text_lead(text(
                 "Glass components for React. Copy a file, get exactly what the demo shows.",
             ))
-            .max_w(px(560.0))
+            .max_w(px(680.0))
             .text_color(tokens::muted_foreground),
         )
         .child(
@@ -324,6 +327,7 @@ pub fn markdown_preview_dialog(markdown_open: Signal<bool>) -> impl IntoElement 
             .child(
                 view()
                     .w(move || px((window().width.0 - 32.0).clamp(300.0, 680.0)))
+                    .h(move || px((window().height.0 * 0.72).clamp(320.0, 580.0)))
                     .max_h(move || px((window().height.0 - 64.0).max(240.0)))
                     .flex_col()
                     .overflow_hidden()
@@ -335,6 +339,7 @@ pub fn markdown_preview_dialog(markdown_open: Signal<bool>) -> impl IntoElement 
                     .child(
                         view()
                             .h(px(48.0))
+                            .flex_shrink_0()
                             .px_4()
                             .border_b_1()
                             .border_color(tokens::border)
@@ -385,8 +390,8 @@ pub fn markdown_preview_dialog(markdown_open: Signal<bool>) -> impl IntoElement 
                             ),
                     )
                     .child(
-                        scroll().flex_1().child(
-                            view().p_4().child(
+                        scroll().flex_1().min_h(px(0.0)).child(
+                            view().test_id("markdown-dialog-body").p_4().child(
                                 tokens::text_caption(text(INTRODUCTION_MARKDOWN))
                                     .font_family(mono_font)
                                     .line_height(px(20.0))

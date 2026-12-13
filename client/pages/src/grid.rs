@@ -10,12 +10,22 @@ use crate::demos::render_tile_demo;
 
 fn tile_stage(entry: &ComponentEntry, wide: bool, is_sm: Memo<bool>) -> impl IntoElement {
     let bleed_x = entry.slug == "card";
+    let top_align = entry.slug == "search";
     view()
         .w_full()
         .flex_1()
         .items_center()
-        .justify_center()
-        .pt(move || if is_sm.get() { px(96.0) } else { px(64.0) })
+        .when(top_align, |v| v.justify_start())
+        .when(!top_align, |v| v.justify_center())
+        .pt(move || {
+            if top_align {
+                if is_sm.get() { px(56.0) } else { px(32.0) }
+            } else if is_sm.get() {
+                px(96.0)
+            } else {
+                px(64.0)
+            }
+        })
         .pb(move || if is_sm.get() { px(24.0) } else { px(8.0) })
         .px(move || {
             if bleed_x {
