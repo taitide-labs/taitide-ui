@@ -1,16 +1,15 @@
 //! Liquid Glass documentation shell and interactive showcase pages.
 
-use nsh_base::theme;
-use nsh_core::prelude::*;
+pub mod article;
+pub mod catalog;
+pub mod demos;
+pub mod footer;
+pub mod grid;
+pub mod header;
+pub mod shell;
+pub mod sidebar;
+pub mod sponsors;
+pub mod toc;
 
-/// Root documentation screen placeholder before the full 1:1 `/docs` page lands.
-#[component]
-pub fn DocsIntroductionPage() -> impl IntoElement {
-    view()
-        .flex_1()
-        .bg(move || theme().background)
-        .text_color(move || theme().foreground)
-        .items_center()
-        .justify_center()
-        .child(text("Liquid Glass UI"))
-}
+pub use demos::render_tile_demo;
+pub use shell::{DocsIntroductionPage, docs_introduction_page};
