@@ -207,6 +207,28 @@ pub fn rgb_to_oklab(srgb: [f32; 3]) -> [f32; 3] {
     ]
 }
 
+/// Primary foreground ink RGB (`#0b0b0c` light / `#f4f4f5` dark).
+pub fn foreground_rgb(is_dark: bool) -> [f32; 3] {
+    if is_dark {
+        hex_rgb(0xf4f4f5)
+    } else {
+        hex_rgb(0x0b0b0c)
+    }
+}
+
+/// Computes WCAG 2.1 relative luminance (`0.0..=1.0`) for normalized sRGB `[r, g, b]`.
+pub fn relative_luminance([r, g, b]: [f32; 3]) -> f32 {
+    let to_lin = |x: f32| {
+        let c = x.clamp(0.0, 1.0);
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * to_lin(r) + 0.7152 * to_lin(g) + 0.0722 * to_lin(b)
+}
+
 /// Tile stage surface RGB for `liquid_glass.wgsl` (`#ececee` light / `#121315` dark).
 pub fn stage_rgb(is_dark: bool) -> [f32; 3] {
     if is_dark {

@@ -91,6 +91,55 @@ pub enum IconName {
     Menu,
 }
 
+impl IconName {
+    /// Exhaustive list of every stroke icon variant.
+    pub const ALL: &[Self] = &[
+        Self::Play,
+        Self::Pause,
+        Self::ArrowRight,
+        Self::ArrowLeft,
+        Self::ArrowUp,
+        Self::ArrowUpRight,
+        Self::ChevronDown,
+        Self::ChevronRight,
+        Self::ChevronUp,
+        Self::Check,
+        Self::Copy,
+        Self::FileText,
+        Self::Sun,
+        Self::Moon,
+        Self::RefreshCw,
+        Self::Clock,
+        Self::AlarmClock,
+        Self::Cloud,
+        Self::MapPin,
+        Self::BrightnessLow,
+        Self::BrightnessHigh,
+        Self::MoreHorizontal,
+        Self::Archive,
+        Self::Flag,
+        Self::Bell,
+        Self::Search,
+        Self::Mail,
+        Self::Lock,
+        Self::X,
+        Self::Plus,
+        Self::Minus,
+        Self::Share,
+        Self::Download,
+        Self::Folder,
+        Self::Trash,
+        Self::Sparkles,
+        Self::Edit,
+        Self::CopyPlus,
+        Self::Bookmark,
+        Self::Eye,
+        Self::BellOff,
+        Self::Tag,
+        Self::Menu,
+    ];
+}
+
 fn inner_paths(name: IconName) -> &'static str {
     match name {
         IconName::Play => {

@@ -12,11 +12,11 @@ use nsh_core::{
     AccessibilityActionDef, AccessibilityValue, TouchEvent, TouchPhase, WheelDelta, prelude::*,
 };
 
-use self::calendar::{days_in_month, short_month_name};
+use self::calendar::short_month_name;
 use crate::motion::{SpringSpec, animate_raw_spring, animate_spring, rubber_band};
 use crate::tokens::{foreground, muted_foreground, text_body_sm};
 
-pub use self::calendar::DateReelValue;
+pub use self::calendar::{DateReelValue, days_in_month};
 
 const ROW_PT: f32 = 36.0;
 const ANGLE_RAD: f32 = 20.0 * std::f32::consts::PI / 180.0;
@@ -61,15 +61,24 @@ pub enum HourCycle {
     TwentyFour,
 }
 
+/// Individual drum column addressable in [`spin_date_reel_column`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ColumnKind {
+pub enum DateReelColumn {
+    /// Month wheel (`1..=12`, cyclic).
     Month,
+    /// Day wheel (`1..=days_in_month`, cyclic).
     Day,
+    /// Year wheel (`min_year..=max_year`, clamped).
     Year,
+    /// Hour wheel (`1..=12` or `0..=23`, cyclic).
     Hour,
+    /// Minute wheel (`0..60` stepped by `minute_step`, cyclic).
     Minute,
+    /// AM/PM period wheel (clamped).
     DayPeriod,
 }
+
+type ColumnKind = DateReelColumn;
 
 /// `Copy` controller for driving [`GlassDateReel`] programmatically (presets, forms, resets).
 #[derive(Clone, Copy)]
@@ -321,6 +330,91 @@ impl ColumnSpec {
             ColumnKind::DayPeriod => if v == 0 { "AM" } else { "PM" }.to_owned(),
         })
     }
+}
+
+/// Advances a single [`DateReelColumn`] by `delta` steps and returns the normalized Gregorian date/time.
+pub fn spin_date_reel_column(
+    val: DateReelValue,
+    column: DateReelColumn,
+    delta: isize,
+    min_year: i32,
+    max_year: i32,
+    minute_step: u8,
+    hour_cycle: HourCycle,
+) -> DateReelValue {
+    let norm = val.normalized();
+    let (lo_year, hi_year) = if min_year <= max_year {
+        (min_year, max_year)
+    } else {
+        (max_year, min_year)
+    };
+    let spec = match column {
+        DateReelColumn::Month => ColumnSpec {
+            kind: ColumnKind::Month,
+            min: 1,
+            count: 12,
+            step: 1,
+            cyclic: true,
+            width_pt: 52.0,
+            label: "Month",
+        },
+        DateReelColumn::Day => ColumnSpec {
+            kind: ColumnKind::Day,
+            min: 1,
+            count: days_in_month(norm.year, norm.month) as usize,
+            step: 1,
+            cyclic: true,
+            width_pt: 40.0,
+            label: "Day",
+        },
+        DateReelColumn::Year => ColumnSpec {
+            kind: ColumnKind::Year,
+            min: lo_year,
+            count: (hi_year - lo_year + 1).max(1) as usize,
+            step: 1,
+            cyclic: false,
+            width_pt: 62.0,
+            label: "Year",
+        },
+        DateReelColumn::Hour => {
+            let (h_min, h_count) = match hour_cycle {
+                HourCycle::Twelve => (1, 12),
+                HourCycle::TwentyFour => (0, 24),
+            };
+            ColumnSpec {
+                kind: ColumnKind::Hour,
+                min: h_min,
+                count: h_count,
+                step: 1,
+                cyclic: true,
+                width_pt: 40.0,
+                label: "Hour",
+            }
+        }
+        DateReelColumn::Minute => {
+            let m_step = (minute_step as usize).clamp(1, 30);
+            ColumnSpec {
+                kind: ColumnKind::Minute,
+                min: 0,
+                count: 60_usize.div_ceil(m_step),
+                step: m_step as i32,
+                cyclic: true,
+                width_pt: 42.0,
+                label: "Minute",
+            }
+        }
+        DateReelColumn::DayPeriod => ColumnSpec {
+            kind: ColumnKind::DayPeriod,
+            min: 0,
+            count: 2,
+            step: 1,
+            cyclic: false,
+            width_pt: 46.0,
+            label: "AM/PM",
+        },
+    };
+    let idx = spec.index_of(norm, hour_cycle) as isize;
+    spec.apply_index(norm, idx.saturating_add(delta), hour_cycle)
 }
 
 #[derive(Clone, Copy)]

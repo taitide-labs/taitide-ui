@@ -23,6 +23,21 @@ pub enum BrandMark {
     Angular,
 }
 
+impl BrandMark {
+    /// Exhaustive list of every brand SVG mark variant.
+    pub const ALL: &[Self] = &[
+        Self::Wordmark,
+        Self::Logo,
+        Self::GitHub,
+        Self::ThriveOnDev,
+        Self::React,
+        Self::Vue,
+        Self::Svelte,
+        Self::Solid,
+        Self::Angular,
+    ];
+}
+
 macro_rules! hand_svg {
     ($($prefix:literal),+ $(,)?) => {
         concat!(

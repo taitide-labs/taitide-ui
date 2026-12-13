@@ -309,7 +309,7 @@ fn build_slider_state(initial: f64, cfg: &GlassSlider, layout: SliderLayout) -> 
             .unwrap_or_else(|| own.get())
     });
 
-    let init_frac = fraction_of(initial, cfg.min, cfg.max);
+    let init_frac = slider_fraction(initial, cfg.min, cfg.max);
     let last_sample = stored((init_frac, nsh_core::time::now()));
     let init_cx = center_x_du(init_frac, 240.0, layout.unit, false);
     let state = SliderState {
@@ -334,7 +334,7 @@ fn build_slider_state(initial: f64, cfg: &GlassSlider, layout: SliderLayout) -> 
     let min = cfg.min;
     let max = cfg.max;
     effect(move || {
-        let frac = fraction_of(current.get(), min, max);
+        let frac = slider_fraction(current.get(), min, max);
         let w = track_w.get();
         let is_pressed = pressed.get();
         let cx_du = center_x_du(frac, w, layout.unit, is_pressed);
@@ -510,11 +510,30 @@ fn wrap_track_events(
         .into_element()
 }
 
-fn fraction_of(value: f64, min: f64, max: f64) -> f64 {
-    if max <= min {
+/// Maps `value` into a normalized `[0.0, 1.0]` fraction over `[min, max]`.
+pub fn slider_fraction(value: f64, min: f64, max: f64) -> f64 {
+    if !value.is_finite() || !min.is_finite() || !max.is_finite() || max <= min {
         return 0.0;
     }
     ((value - min) / (max - min)).clamp(0.0, 1.0)
+}
+
+/// Quantizes `raw` onto `[min, max]` snapped to `step` increments from `min`.
+pub fn quantize_slider_value(raw: f64, min: f64, max: f64, step: f64) -> f64 {
+    if !min.is_finite() || !max.is_finite() {
+        return 0.0;
+    }
+    let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
+    let clamped = if raw.is_finite() {
+        raw.clamp(lo, hi)
+    } else {
+        lo
+    };
+    if !step.is_finite() || step <= 0.0 {
+        return clamped;
+    }
+    let k = ((clamped - lo) / step).round();
+    (lo + k * step).clamp(lo, hi)
 }
 
 fn center_x_du(frac: f64, track_w_pt: f32, unit: f32, pressed: bool) -> f32 {

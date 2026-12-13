@@ -8,54 +8,27 @@ use taitide_shared::tokens;
 use taitide_shared::ui::button::glass_button;
 use taitide_shared::ui::glass_layer::{GlassMaterial, GlassSize};
 use taitide_shared::ui::input::{
-    GlassInputSize, animate_follow_offset, glass_input, glass_input_error,
+    EmailValidationError, GlassInputSize, animate_follow_offset, glass_input, glass_input_error,
+    validate_email,
 };
 
 use crate::demos::stage_grid::stage_grid;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EmailError {
-    Missing,
-    Mismatch,
-}
 
 #[derive(Clone)]
 struct EmailFormState {
     email: Signal<String>,
     subscribed: Signal<bool>,
     invalid: Signal<bool>,
-    error_kind: Signal<EmailError>,
+    error_kind: Signal<EmailValidationError>,
     shake_seq: Signal<u64>,
     is_wide: Signal<bool>,
     follow: AnimatedValue,
 }
 
-fn validate_email(raw: &str) -> Result<(), EmailError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(EmailError::Missing);
-    }
-    let Some((local, domain)) = trimmed.split_once('@') else {
-        return Err(EmailError::Mismatch);
-    };
-    let valid = !local.is_empty()
-        && !domain.is_empty()
-        && !domain.contains('@')
-        && !trimmed.contains(char::is_whitespace)
-        && domain.contains('.')
-        && !domain.starts_with('.')
-        && !domain.ends_with('.');
-    if valid {
-        Ok(())
-    } else {
-        Err(EmailError::Mismatch)
-    }
-}
-
-fn error_copy(kind: EmailError) -> SharedString {
+fn error_copy(kind: EmailValidationError) -> SharedString {
     match kind {
-        EmailError::Missing => "Enter your email address.".into(),
-        EmailError::Mismatch => "Enter a valid email address.".into(),
+        EmailValidationError::Missing => "Enter your email address.".into(),
+        EmailValidationError::Mismatch => "Enter a valid email address.".into(),
     }
 }
 
@@ -153,7 +126,7 @@ fn InputDemo() -> impl IntoElement {
         email: signal(String::new()),
         subscribed: signal(false),
         invalid: signal(false),
-        error_kind: signal(EmailError::Missing),
+        error_kind: signal(EmailValidationError::Missing),
         shake_seq: signal(0_u64),
         is_wide: signal(false),
         follow: animated_value(0.0),

@@ -277,6 +277,55 @@ impl GlassOptics {
     };
 }
 
+/// Clamped, finite uniform geometry derived from a Liquid Glass box and display scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassBoxGeometry {
+    /// Scaled half-width in points (`> 0`).
+    pub half_w: f32,
+    /// Scaled half-height in points (`> 0`).
+    pub half_h: f32,
+    /// Points per design unit (`(height / 120.0).max(0.05)`).
+    pub unit: f32,
+    /// Corner radius in points, guaranteed `0.0 <= radius <= min(half_w, half_h)`.
+    pub radius: f32,
+}
+
+impl GlassBoxGeometry {
+    /// Computes finite, clamped shader geometry from `(width, height, corner_radius_du, scale)`.
+    pub fn from_box(width: f32, height: f32, corner_radius_du: f32, scale: f32) -> Self {
+        let w = if width.is_finite() {
+            width.max(1.0)
+        } else {
+            1.0
+        };
+        let h = if height.is_finite() {
+            height.max(1.0)
+        } else {
+            1.0
+        };
+        let s = if scale.is_finite() {
+            scale.clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
+        let unit = (h / 120.0).max(0.05);
+        let half_w = w * 0.5 * s;
+        let half_h = h * 0.5 * s;
+        let raw_radius = if corner_radius_du.is_finite() {
+            corner_radius_du.max(0.0) * unit * s
+        } else {
+            0.0
+        };
+        let radius = raw_radius.min(half_w.min(half_h));
+        Self {
+            half_w,
+            half_h,
+            unit,
+            radius,
+        }
+    }
+}
+
 /// Geometry target for a secondary melted glass blob (`GlassPopup` gooey neck / morph).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BlobTarget {

@@ -19,6 +19,7 @@ nsh-platform-macos.workspace = true
 nsh-platform-windows.workspace = true
 
 [dev-dependencies]
+insta.workspace = true
 nsh-engine.workspace = true
 nsh-testing.workspace = true
 

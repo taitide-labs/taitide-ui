@@ -340,10 +340,34 @@ impl SlideRuntime {
     }
 }
 
-fn should_confirm_drag(translation_x: f32, velocity_x: f32, travel: f32, threshold: f32) -> bool {
-    let progress = (translation_x / travel.max(1.0)).clamp(0.0, 1.0);
-    let flick = progress >= FLICK_MIN_PROGRESS && velocity_x >= FLICK_MIN_VELOCITY;
-    progress >= threshold || flick
+/// Normalizes horizontal drag `translation_x` against `travel` into `[0.0, 1.0]`.
+pub fn slide_progress(translation_x: f32, travel: f32) -> f32 {
+    if !translation_x.is_finite() || !travel.is_finite() {
+        return 0.0;
+    }
+    (translation_x / travel.max(1.0)).clamp(0.0, 1.0)
+}
+
+/// Decides whether a completed drag confirms based on `threshold` or flick velocity.
+pub fn should_confirm_drag(
+    translation_x: f32,
+    velocity_x: f32,
+    travel: f32,
+    threshold: f32,
+) -> bool {
+    let progress = slide_progress(translation_x, travel);
+    let clamped_threshold = if threshold.is_finite() {
+        threshold.clamp(0.4, 1.0)
+    } else {
+        0.9
+    };
+    let vel = if velocity_x.is_finite() {
+        velocity_x
+    } else {
+        0.0
+    };
+    let flick = progress >= FLICK_MIN_PROGRESS && vel >= FLICK_MIN_VELOCITY;
+    progress >= clamped_threshold || flick
 }
 
 fn build_thumb_glyph(

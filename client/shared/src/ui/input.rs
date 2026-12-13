@@ -898,6 +898,38 @@ fn render_input_error(cfg: GlassInputError) -> AnyElement {
         .into_element()
 }
 
+/// Validation failure reason returned by [`validate_email`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailValidationError {
+    /// Input was empty or contained only whitespace.
+    Missing,
+    /// Input failed basic `local@domain.tld` structural checks.
+    Mismatch,
+}
+
+/// Validates an email address string without panicking on arbitrary Unicode or control characters.
+pub fn validate_email(raw: &str) -> Result<(), EmailValidationError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(EmailValidationError::Missing);
+    }
+    let Some((local, domain)) = trimmed.split_once('@') else {
+        return Err(EmailValidationError::Mismatch);
+    };
+    let valid = !local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && !trimmed.contains(char::is_whitespace)
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.');
+    if valid {
+        Ok(())
+    } else {
+        Err(EmailValidationError::Mismatch)
+    }
+}
+
 /// Smoothly animates an adjacent control's vertical follow offset when an error pill appears.
 pub fn animate_follow_offset(offset: &AnimatedValue, shown: bool) {
     let target = if shown { FOLLOW_OFFSET_PT } else { 0.0 };

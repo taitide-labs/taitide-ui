@@ -774,6 +774,33 @@ fn render_tile_item(
         .into_element()
 }
 
+/// Computes the next expanded item list when toggling `target` under `multiple` and `collapsible` rules.
+pub fn apply_accordion_toggle(
+    current: &[SharedString],
+    target: &str,
+    multiple: bool,
+    collapsible: bool,
+) -> Vec<SharedString> {
+    let is_open = current.iter().any(|item| item.as_ref() == target);
+    let next: Vec<SharedString> = if is_open {
+        current
+            .iter()
+            .filter(|item| item.as_ref() != target)
+            .cloned()
+            .collect()
+    } else if multiple {
+        let mut list = current.to_vec();
+        list.push(SharedString::from(target.to_owned()));
+        list
+    } else {
+        vec![SharedString::from(target.to_owned())]
+    };
+    if !collapsible && next.is_empty() {
+        return current.to_vec();
+    }
+    next
+}
+
 fn neighbor_item(
     entries: &[GlassAccordionEntry],
     open_values: Memo<Vec<SharedString>>,

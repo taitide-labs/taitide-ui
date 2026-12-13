@@ -13,6 +13,39 @@ const THEME_BAND_SWEEP_WGSL: &str = include_str!("shaders/theme_band_sweep.wgsl"
 const DISTORTION_WAVE_SWEEP_WGSL: &str = include_str!("shaders/distortion_wave_sweep.wgsl");
 const GATHER_RIPPLE_WGSL: &str = include_str!("shaders/gather_ripple.wgsl");
 
+/// Static descriptor pairing a WGSL shader filename with its embedded source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShaderAsset {
+    /// Embedded shader asset filename.
+    pub name: &'static str,
+    /// Raw WGSL source compiled by [`Shader::compile`].
+    pub source: &'static str,
+}
+
+/// Complete registry of all WGSL shader assets shipped in `taitide-shared`.
+pub const ALL_SHADER_ASSETS: &[ShaderAsset] = &[
+    ShaderAsset {
+        name: "liquid_glass.wgsl",
+        source: LIQUID_GLASS_WGSL,
+    },
+    ShaderAsset {
+        name: "control_lens.wgsl",
+        source: CONTROL_LENS_WGSL,
+    },
+    ShaderAsset {
+        name: "theme_band_sweep.wgsl",
+        source: THEME_BAND_SWEEP_WGSL,
+    },
+    ShaderAsset {
+        name: "distortion_wave_sweep.wgsl",
+        source: DISTORTION_WAVE_SWEEP_WGSL,
+    },
+    ShaderAsset {
+        name: "gather_ripple.wgsl",
+        source: GATHER_RIPPLE_WGSL,
+    },
+];
+
 static LIQUID_GLASS: OnceLock<Result<Shader, ShaderError>> = OnceLock::new();
 static CONTROL_LENS: OnceLock<Result<Shader, ShaderError>> = OnceLock::new();
 static THEME_BAND_SWEEP: OnceLock<Result<Shader, ShaderError>> = OnceLock::new();

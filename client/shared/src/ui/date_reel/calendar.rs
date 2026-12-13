@@ -224,7 +224,8 @@ fn weekday_index(year: i32, month: u8, day: u8) -> u8 {
     (z + 4).rem_euclid(7) as u8
 }
 
-pub(super) fn days_in_month(year: i32, month: u8) -> u8 {
+/// Returns the number of calendar days (`28..=31`) in Gregorian `(year, month)`.
+pub fn days_in_month(year: i32, month: u8) -> u8 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
