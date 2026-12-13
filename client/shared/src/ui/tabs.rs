@@ -1,0 +1,1 @@
+//! Liquid Glass `tabs` component.
