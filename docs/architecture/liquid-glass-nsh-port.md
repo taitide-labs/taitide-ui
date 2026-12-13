@@ -1,118 +1,132 @@
-# Liquid Glass 原生 NSH 移植架构与工程复盘
+# Liquid Glass 原生 NSH 移植：决策记录、执行路径与工程复盘
 
-本文档记录将 `bilalgursen/liquid-glass`（React + WebGL2 + DOM 快照）1:1 移植为纯 Rust Native Shell（NSH 0.9.0）跨平台原生组件库与 `/docs` 展示页的架构设计、底层着色器实战约束、性能基准对比、多代理协作复盘及 Skill 演进建议。
+本文档遵循 **Google Design Doc**、**MADR（Markdown Architectural Decision Records）** 与 **Google SRE Blameless Postmortem** 三合一方法论编写，记录我们将 `bilalgursen/liquid-glass` 1:1 移植到纯 Rust Native Shell（NSH 0.9.0）时的方案权衡、验证工具链选型、分阶段执行顺序以及实战复盘，供后续同类跨平台 UI 移植任务直接复用。
 
 ---
 
-## 1. 整体架构与渲染管线
+## 1. 目标约束与总体方法论
 
-移植摒弃了 Web 端的 DOM 离屏快照（`dom-snapshot.ts`）与主线程 `requestAnimationFrame` 弹簧循环，直接建立在 NSH 0.9.0 的三层架构与原生 GPU 着色器管线之上：
+本次任务的核心矛盾在于**“真 1:1 视觉/动效保真”**与**“跨平台原生 ~120fps 性能”**同时成立：原版是 WebGL2 + DOM 离屏快照 + JS 弹簧循环，而目标是零 JS 运行时的纯 Rust NSH 客户端（覆盖 macOS / Windows / Linux / iOS / Android / Web）。
+
+围绕这一矛盾，我们遵循仓库的**信任倒金字塔（Codebase → Static Analysis → Verification → Prose）**与**先基线后实现（Baseline-First Porting）**原则推进：在写第一行移植代码前，先用一手源码和真机基线把“未知”消灭掉。
 
 ```mermaid
-flowchart TB
-    subgraph App["client/app (nsh-app-taitide-ui)"]
-        Root["App 根窗口 (1440x900)"]
-        Sweep["SweepRoot (3 层独立 shader_transition)"]
-    end
+flowchart LR
+    P0["Phase 0: 并行情报与基线\nnsh-shadcn 经验 / 官网真机基线 / NSH 源码直读"]
+    P1["Phase 1: 底座冻结与桩声明\n5 WGSL + 20 弹簧 + 22 模块边界"]
+    P2["Phase 2: 4 路隔离并发开发\nworkspace share 零冲突落地"]
+    P3["Phase 3: 21 瓦片集成与无头回归\n暴露并热修首帧空跑弹簧"]
+    P4["Phase 4: 真机 Metal 视觉与帧率验收\n拼图对比 + RMSE + 逐项定级 P0/P1"]
+    P5["Phase 5: 闭环修复、复验与跨平台 CI 合并"]
 
-    subgraph Pages["client/pages (taitide-pages)"]
-        Chrome["DocsShell / Header / Sidebar / TOC / Footer"]
-        Grid["ComponentGrid (21 个实时交互组件瓦片)"]
-    end
-
-    subgraph Shared["client/shared (taitide-shared)"]
-        UI["ui/ (22 个 Liquid Glass 原生组件)"]
-        Engine["GlassLayer + ControlLens (AnimatedValue 弹簧图)"]
-        Shaders["5 个 Naga 校验 WGSL 着色器"]
-        Tokens["tokens / motion / icons / sweep"]
-    end
-
-    subgraph NSH["NSH 0.9.0 运行时"]
-        Base["nsh-base (焦点 / 键盘 / 弹窗 / 无障碍)"]
-        GPU["wgpu / Metal / DX12 / Vulkan / WebGL2"]
-    end
-
-    Root --> Sweep --> Chrome --> Grid --> UI
-    UI --> Engine --> Shaders --> GPU
-    UI --> Base
-    UI --> Tokens
+    P0 --> P1 --> P2 --> P3 --> P4 --> P5
 ```
 
-### 1.1 工作区职责切分
+---
 
-- **`client/shared`（`taitide-shared`）**：无业务依赖的原生 Liquid Glass 设计系统，包含语义令牌（`tokens.rs`）、20 组按 `k = ω²` / `c = 2ζω` 精确映射的原生弹簧（`motion.rs`）、5 个内嵌并通过 `naga 29` 编译期/单测反射校验的 WGSL 着色器（`shaders/`）、全局转场控制器（`sweep.rs`）、矢量图标与品牌标识（`icons/`）以及全部 22 个组件模块（`ui/`）。
-- **`client/pages`（`taitide-pages`）**：1:1 复刻 `liquidglass.onemorethink.dev/docs` 的三栏文档外壳、顶栏滑动胶囊与 `Docs` 下拉面板、Copy Page 剪贴板图标切换、Markdown 预览弹窗、右侧目录跟随指示条、赞助商面板以及全部 21 个实时交互瓦片演示（`demos/part1` 与 `demos/part2`）。
-- **`client/app`（`nsh-app-taitide-ui`）**：保持与 `mise run app` 及 `.github/workflows/release.yml` 跨平台打包脚本完全兼容的可执行入口，加载与官网亮暗色令牌 1:1 对应的 `theme.json`。
+## 2. 关键架构决策记录（MADR）
 
-### 1.2 五个原生 WGSL 着色器
+### ADR-01：玻璃折射渲染路径选型
 
-| 着色器文件 | 角色与输入 | 覆盖组件与能力 | 空闲开销（`animated()`） |
+- **背景**：Web 版靠 `dom-snapshot.ts` 将 DOM 重绘到 2D Canvas 再上传 WebGL2 纹理，跨平台迁移到原生 NSH 后不存在 DOM。
+- **备选方案**：
+  1. 仅用平台自带毛玻璃（如 macOS `NSVisualEffectView`）：无法复刻自定义 SDF 融合水滴、色散折射、指针光斑与跨平台一致外观。
+  2. `nsh-gpu`（`gpu_view`）自建独立 wgpu 渲染管线：无法直接读取兄弟原生视图的背景内容。
+  3. **采用方案：NSH 0.9.0 原生 WGSL 着色器（`shader()` + `sample_backdrop(uv)`）**：直读 NSH 源码确认 macOS（Metal + 零拷贝 `IOSurface`）、Windows（DX12/D2D1 共享纹理）、Linux（GTK4）、iOS、Android、Web（Naga 转 GLSL ES 3.00）全平台原生实现背景采样，且 `naga 29` 可在无头 `ubuntu-latest` CI 的单元测试中直接做 WGSL 编译与 uniform 反射校验。
+- **代价与配套规避**：
+  - NSH 0.9.0 的 `ShaderRole::Fill` 在 macOS 上设置 `max_sample_offset > 0` 会导致图层被压扁 → 改为在非裁切宿主内挂载负内边距（`-pad`）的 `absolute` underlay，将 `overflow` 恒定保持为 `0`。
+  - 输入纹理无硬件 mipmap（`mip_level_count == 1`） → 用交错梯度噪声（IGN）旋转的黄金角 Vogel 圆盘采样替代 `textureLoad`。
+
+### ADR-02：全屏转场架构（从单槽位 `ScreenTransition` 演进到三层嵌套 `shader_transition()`）
+
+- **初版决策**：因 Windows/Linux 仅支持单个根 `screen_transition()` 槽位，初版在根部挂载单个 `screen_transition()`，通过信号切换主题扫屏、波浪转场和轻提示吸附三套着色器。
+- **真机实测推翻**：macOS 真机抓拍发现点击主题切换后窗口整整黑屏 2.2s；直查 `nsh-platform-macos-0.9.0/src/shader.rs` 定位到平台 bug——`ScreenTransition` 挂载时漏调 `sync_size`，且 `resized()` 跳过屏幕着色器，导致画布尺寸永远是 `0×0` 而子视图已被隐藏。同时动态换着色器触发了 11 条 uniform 不匹配警告。
+- **最终决策**：改为**三层嵌套的 `shader_transition()`** 包裹根内容（外层 Theme Band 2200ms、中层 Distortion Wave 1200ms、内层 Toast Gather 900ms）。静止态零重绘开销，彻底消除黑屏、清零 uniform 告警，并让三类转场拥有各自精确的原生时长。
+
+### ADR-03：动画驱动模型与“静止零开销（Free at rest）”
+
+- **决策**：全部 20 组 `omega/zeta` 弹簧按 $k = \omega^2, c = 2\zeta\omega$ 映射到 NSH 原生 `AnimatedValue` + `Spring`（运行在 UI/GPU 线程，不占 Rust 引擎帧回调）；全部 5 个 WGSL 着色器禁止引用 `nsh.time`，确保 `shader.animated() == false`（静止态驱动进入 `Drive::Idle`）。
+- **验证反哺**：高 DPR（2880×1800）实测显示 `distortion_wave_sweep.wgsl` 的 5 通道 × 16-tap 采样（单像素 80 次纹理读）会将帧率压低到 6–29 FPS；据此重构为波浪带外单采样早退（跳过约 75% 像素）+ 带内 5-tap 模糊 + 2-tap RGB 色散偏移，降低纹理带宽一个数量级。
+
+### ADR-04：验证工具链与 1:1 验收方法论
+
+纯无头测试（`nsh_testing::Headless`）能证明状态机和无障碍树正确，但**完全看不到像素、遮挡、对比度、着色器黑屏和真实帧率**。因此我们设计了四层互补验证漏斗：
+
+| 验证层级 | 选定工具与命令 | 验证目标 | 为什么必须选它 |
 | --- | --- | --- | --- |
-| `liquid_glass.wgsl` | `Fill` + `sample_backdrop` | Button、ActionButton（水滴 `smin` 融合）、ButtonGroup、Tabs 透镜、Badge、Card、SlideToConfirm、Select/Dropdown/Popover/Menu 粘连浮层、Search/Input 萌芽水滴、Dialog、Accordion、Toast | `false`（静止 0 次重绘） |
-| `control_lens.wgsl` | `Fill` + `sample_backdrop` | Slider、Switch、Checkbox 的单 `press` 弹簧透镜形变 | `false` |
-| `theme_band_sweep.wgsl` | `Transition` + `sample_from`/`sample_to` | 顶栏主题切换全屏向心聚拢、暗幕与余弦色带扫屏 | `false`（由 `nsh.progress` 驱动） |
-| `distortion_wave_sweep.wgsl` | `Transition` + `sample_from`/`sample_to` | `ActionButton` / `Sweep` 的全屏 OKLab 折射色散波浪转场 | `false` |
-| `gather_ripple.wgsl` | `Transition` + `sample_from`/`sample_to` | `Toast` 抵达时的全屏向心吸附与波纹释放 | `false` |
+| 静态与着色器门禁 | `mise run check`（`fmt` / `ast-grep` / `clippy -D warnings` / `naga` 单测） | 代码规范、零 `unsafe`/`unwrap`、5 个 WGSL 语法与 uniform 反射 | 编译期与无头 CI 毫秒级拦截结构与着色器回归 |
+| 原版 Web 基线采集 | `agent-browser`（1440×900@2×）+ 原仓库 `perf/kit/measure.mjs` + `rAF` 埋点 | 原版亮暗色布局像素、21 瓦片交互态、120Hz 帧率基线 | 用真实运行的生产包做黄金标准，不凭静态源码猜测 |
+| 原生真机回归与性能 | `nsh test --target macos --release` + `--fps -v` + `--trace` + `screencapture` + `nsh package` | Metal 真机渲染、真实键鼠交互、逐秒 FPS/CPU/GPU/内存、18MB `.app` 打包 | 唯一能暴露 `ScreenTransition` 黑屏、暗色反白、弹窗折叠和真实 GPU 帧耗的手段 |
+| 视觉对比与动效呈现 | Pillow 帧序列拼图（Contact Sheet / Filmstrip）+ 逐像素 RMSE | 2×2 首屏对比、6 帧扫屏分镜、20 态交互长图、全页 14 段滚屏 | 避免逐张读图浪费上下文 Token，同时让动效过程和二级操作在 PR 中一图看清 |
 
 ---
 
-## 2. NSH 0.9.0 底层约束与实战红线
+## 3. 分阶段执行顺序与演进脉络
 
-本次通过源码审计与 macOS Metal 真机实测，定位并解决了 7 处关键平台约束，后续在 NSH 上开发图形密集型 UI 可直接复用：
-
-1. **`ShaderRole::Fill` 严禁设置 `max_sample_offset > 0`**：`nsh-platform-macos 0.9.0` 的 `decor.rs` 未按 overflow 扩展图层 frame，导致渲染结果被压扁，Windows/Linux 则直接裁切。统一改为在非裁切宿主内挂载负内边距（`-pad`）的 `absolute` `shader()` underlay（`overflow = 0`、`PointerEvents::None`），既给阴影、光晕、融合水滴留足外溢空间，又保证前景原生文字/SVG 保持 1× Retina 锐利渲染。
-2. **输入纹理无硬件 mipmap（`mip_level_count == 1`）**：放弃 WebGL2 的 `textureLoad` 模糊，改用带交错梯度噪声（IGN）旋转的黄金角 Vogel 圆盘采样（锐利态 1 tap、轻柔边缘 5 tap、磨砂态 16 tap），并直接从扩展后的 `sample_backdrop` 采样边缘镜面反射，省去额外的 `uAround` 纹理。
-3. **`ScreenTransition` 在 macOS 0.9.0 存在 `0×0` 黑屏缺陷**：`nsh-platform-macos 0.9.0` 挂载 `ShaderRole::ScreenTransition` 时未调用 `sync_size` 且 `resized()` 跳过屏幕着色器，造成 2.2s 全屏黑屏；同时 Windows/Linux 仅支持单根槽位。解法是在根部嵌套 3 层独立 `shader_transition()`（分别承载 Theme 2200ms、Wave 1200ms、Gather 900ms），彻底根治黑屏、消除跨着色器切换时的 uniform 不匹配告警，并让每类转场拥有精确时长。
-4. **高 DPR 全屏波浪着色器带宽红线**：2880×1800 分辨率下，5 通道色散 × 16-tap 模糊会产生单像素 80 次纹理采样（每帧超 4 亿次），将 Metal 帧率拖至 6–29 FPS。通过波浪带外单采样早退（跳过约 75% 像素）+ 带内 5-tap Vogel 模糊 + 2-tap RGB 色散偏移，将纹理采样量压低一个数量级。
-5. **Naga 29 校验与 `LiveNode` 存活边界**：禁止在分支后调用 `fwidth()`，统一使用 `1.0 / max(nsh.scale, 1.0)`；`struct Uniforms` 仅允许标量、`vec2f`/`vec3f`/`vec4f` 与 `array<vec4f, N>`；所有动画驱动的 uniform 必须声明为顶层独立 `f32` 字段以保留 `AnimatedValue` 的 `LiveNode` 绑定。
-6. **守住“静止零开销（Free at rest）”**：全部着色器禁止读取 `nsh.time`；组件 `on_layout` 与初始关闭态 `effect` 必须使用 `.set(...)` 快照对齐而非启动弹簧——本次集成测试直接揪出 `GlassActionButton`（首帧误触 2.0s `DROPLET_OUT`）与 `GlassSearch`（首帧误触 1.73s 过阻尼高度弹簧）两处隐蔽空跑。
-7. **SVG `<mask>` 与弹窗高度陷阱**：`core::svg::drawing` 不绘制 `<mask>`，背景 13×7 网格改用按中心径向距离计算每段 `stroke-opacity` 的纯矢量 `<line>` 实现平滑圆形淡出；居中模态框严禁依赖 `translate-[-50%]`（NSH 平移不更新命中框）且内部 `scroll().flex_1()` 所在容器必须给显式高度防止折叠为 `0 px`。
+1. **Phase 0（三路并行前置调研，不写一行业务代码）**：
+   - 派 `nsh-shadcn-analyst`（Hydrogen）拆解 `caoxing9/nsh-shadcn` 沉淀 [nsh-shadcn-migration.md](file:///Users/sony/RustroverProjects/taitide-labs/taitide-ui/docs/guides/nsh-shadcn-migration.md)（提前避开 `nsh-base` 弹窗点击吞噬、`translate` 命中框偏移等陷阱）。
+   - 派 `baseline-runner`（Hydrogen）跑起 `bilalgursen/liquid-glass` 生产包，采集 1440×900@2× 亮暗色全貌、120Hz 帧率基线和 4 张拼图长图。
+   - 派 `shader-architect`（Neon）直读 `nsh-core`/`nsh-engine`/`nsh-platform-*` 源码，产出着色器与弹簧架构蓝图。
+2. **Phase 1（工作区重建与公共底座冻结）**：
+   - 删除 `nsh init` 骨架，重建 `client/{shared,pages,app}` 与 `client/DESIGN.md`，通过 `mise run audit` 锁定 `wgpu`/`naga` 依赖。
+   - 一次性落地 `tokens`、`motion`、5 个 `.wgsl`、`sweep`、`icons`、`glass_layer`、`control_lens`，并**预先在 `ui.rs` 声明全部 22 个空模块桩**——确保后续并行开发零合并冲突。
+3. **Phase 2（4 路 `workspace: "share"` 隔离并发实现）**：
+   - `ui-core`（8 个核心表面与动作组件）、`ui-controls`（7 个表单与滑块控件）、`ui-overlays`（7 个浮层/弹窗/轻提示）、`docs-shell`（`/docs` 完整三栏外壳与 `render_tile_demo` 插槽）各自在独立 worktree 中编译、测试并通过 `mise run check`，主代理依次 `cherry-pick` 合入，**0 冲突**。
+4. **Phase 3（双路接入 21 个实时瓦片与首帧空跑热修）**：
+   - `demos-part1`（`#00..#10`）与 `demos-part2`（`#11..#20`）并行接入真实交互演示。
+   - 联调阶段 `nsh-app-taitide-ui` 的 `Copy page` 测试直接反揪出 `GlassActionButton`（2.0s）和 `GlassSearch`（1.73s）在首次挂载时误触发弹簧的隐蔽缺陷；主代理在主干热修后子 worktree `rebase` 吸收，87/87 无头测试全绿。
+5. **Phase 4（macOS Metal Release 真机验收与定级）**：
+   - 运行真机全量交互、滚屏与 `--fps` 实测，并拼接 2×2 首屏对比图、6 帧扫屏分镜与 20 态交互长图。
+   - 首轮即达成 Light `95.26%` / Dark `95.07%` 像素重合度与 `26.85 ms` 启动速度（较 Web LCP `1896 ms` 快约 70×），同时准确拦截 4 个 P0 缺陷（`ScreenTransition` 黑屏、暗色玻璃反白、Markdown 弹窗高度塌陷、`GlassInputError` 不可见）与 6 个 P1 项。
+6. **Phase 5（双路清零 P0/P1 → 第二轮复验 → 跨平台 CI 合并）**：
+   - 正在并行推进 `fix-shaders-ui` 与 `fix-pages` 修复全部 P0/P1 与重点 P2；完成后重跑真机复验回填下节终版实测数据并提交 PR。
 
 ---
 
-## 3. 1:1 视觉与性能基准对比
+## 4. 视觉与性能基准对照（待第二轮复验回填终版）
 
-> 本节汇总原版官网（Chromium 1440×900 @ 2× DPR 生产静态包）与原生 NSH（macOS Metal Release 1440×900）的实测对照；终版复验数据将在第二轮真机复验完成后回填锁定。
-
-| 测试场景 | 原版 Web（Chromium 1440×900@2×） | 原生 NSH 首轮实测（macOS Metal） | 原生 NSH 终版复验（待回填） |
+| 场景 | 原版 Web（Chromium 1440×900@2×） | 原生 NSH 首轮实测（macOS Metal） | 原生 NSH 终版复验 |
 | --- | --- | --- | --- |
-| 首次挂载 / 启动耗时 | LCP `1896 ms` / TBT `808 ms` / `firstGlass 3160 ms` | **`26.85 ms`**（1406 节点，快约 70×） | 待复验 |
-| 首屏像素重合度（Δ≤15） | 基准 100% | Light `95.26%` / Dark `95.07%`（受暗色按钮反白拖累） | 待复验 |
-| 静止空闲（页面顶部） | `119.8 FPS`（离屏 `idle.raf=0`） | `59 FPS`，`frame 0.58 ms`，`commits 0`，`GPU 0%`，`95 MB` | 待复验 |
-| 全页滚动（21 个实时瓦片） | `100.6 FPS`（`max 137.9 ms`） | `59 FPS`（`frame 1.17–4.93 ms`，`max 20.91 ms`，`GPU 1–5%`） | 待复验 |
-| 高频玻璃交互（Play/Tabs/控件） | `116.0–118.7 FPS`（`max 29.5 ms`） | `59–60 FPS`（`frame 0.77–3.40 ms`，`GPU 2–7%`） | 待复验 |
-| 主题切换全屏光带扫屏 | `109.9 FPS`（`max 59.2 ms`） | 首轮暴露 `ScreenTransition` 黑屏（已重构为 `shader_transition`） | 待复验 |
-| 波浪全屏转场（Deploy / Pay now） | 无单独脚本数据 | 首轮 `6–33 FPS`（已做 10× 采样优化） | 待复验 |
+| 首次挂载 / 启动耗时 | LCP `1896 ms` / `firstGlass 3160 ms` | **`26.85 ms`**（1406 节点） | 待回填 |
+| 首屏像素重合度（Δ≤15） | 基准 100% | Light `95.26%` / Dark `95.07%` | 待回填 |
+| 静止空闲（顶部 4s） | `119.8 FPS`（离屏 `idle.raf=0`） | `59 FPS`，`frame 0.58 ms`，`GPU 0%`，`95 MB` | 待回填 |
+| 全页滚动（21 实时瓦片） | `100.6 FPS`（`max 137.90 ms`） | `59 FPS`（`max 20.91 ms`，`GPU 1–5%`） | 待回填 |
+| 高频玻璃交互 | `116.0–118.7 FPS`（`max 29.50 ms`） | `59–60 FPS`（`max 23.04 ms`，`GPU 2–7%`） | 待回填 |
+| 主题切换扫屏转场 | `109.9 FPS`（`max 59.20 ms`） | 首轮黑屏（已改为 `shader_transition`） | 待回填 |
+| 波浪全屏转场 | 无独立数据 | 首轮 `6–33 FPS`（已做 10× 采样优化） | 待回填 |
 
 ---
 
-## 4. 多代理协作复盘与 Skill 优化建议
+## 5. 无指责复盘（Blameless Postmortem）与可优化项
 
-本次采用“主代理验收编排 + Swarm 多代理隔离工作区（`workspace: "share"`）并行”模式，沉淀了以下高价值工程改进点，建议同步反哺到仓库与全局 Skill：
+### 5.1 做得对的高杠杆实践
 
-### 4.1 `subagent-prompting` 优化建议
+- **模块边界预声明 + `workspace: "share"`**：在 Phase 1 预建 22 个模块桩和 `render_tile_demo` 分发钩子后，Phase 2 的 4 路并发与 Phase 3 的 2 路并发实现了 **0 合并冲突**，累计产出近两万行严格通过 `clippy -D warnings` 的代码。
+- **直读底层源码而非猜文档**：提前读 `nsh-core-0.9.0` 源码直接避开了 `Fill` 图层 `max_sample_offset` 压扁、无 mipmap 和 Naga `fwidth` 三个必踩深坑。
+- **帧序列拼图（Contact Sheet / Filmstrip）验收**：将 50+ 张零散截图拼成 5 张带标注长图，主代理一眼定位出暗色反白、网格硬边、弹窗塌陷、错误胶囊缺失和扫屏黑屏，Token 消耗降低约 80%。
 
-1. **强制结构化回执段 `Decisions & Friction`**：本轮只有阻塞或架构师代理主动披露了坑点，顺利完工的组件代理只回报了 commit 与 API。建议在 Prompt 模板末尾强制要求每个子代理汇报：① 绕过的框架/工具链摩擦；② 非显而易见的权衡决策；③ 值得沉淀到文档或规则的条款。
-2. **复用 `waiting` 代理保住 Prompt Cache**：本轮首轮 QA 结束后过早 `kill` 了 `qa-macos`，导致第二轮复验无法复用其上下文和脚本记忆。应明确约定：**`waiting` 状态零额度消耗**，所有负责迭代验证或同域修复的代理保持 `waiting` 复用，直到 PR 最终合并再统一销毁。
-3. **强制声明仓库命令网关**：在派发任务约束中显式绑定项目的统一命令入口（如 `mise run fmt` / `mise run check` / `mise run test`），禁止子代理绕过网关直接调用 `hk` 等底层工具。
+### 5.2 暴露出的失误与根因
 
-### 4.2 `dev-workflow` 优化建议
+1. **过早销毁可复用子代理，丢失 Prompt Cache（编排失误）**：首轮 `qa-macos` 完成后立刻执行了 `kill`，而几分钟后必然要跑第二轮复验。Swarm 的 `waiting` 状态不消耗额度，过早销毁白白丢掉了测试脚本上下文与 KV Cache。
+2. **架构期未跑“最小真机烟雾探针”**：`shader-architect` 靠静态读码确认了 `ScreenTransition` 的 API 存在，却漏看了 `nsh-platform-macos` 的 `set()` 漏调 `sync_size`，直到 Phase 4 才暴露 2.2s 黑屏。对关键图形特性，应在 Phase 1 结束前用 1 个 30 秒真机探针验证首帧输出。
+3. **子代理回执未强制要求沉淀摩擦与决策**：只有遇阻或架构代理主动汇报了坑点，顺利完工的组件代理没有把实现中顺手绕过的 API 摩擦回传给主代理，导致隐性经验流失。
+4. **初期对仓库命令网关强调不够明确**：早期部分任务提示里直接提及底层 `hk`，后经用户纠偏统一收敛到 `mise run` 网关。
 
-1. **多 worktree 并行热修规程**：明确当某子代理在集成测试中暴露共享层（如 `client/shared`）缺陷时，由主代理在主干分支做小粒度热修提交，各 `share` worktree 通过 `git rebase` 吸收修复后再走完整 pre-commit 提交，严禁使用 `--no-verify`。
-2. **可视化验收证据规范**：针对客户端 UI 与动效 PR，明确要求用脚本把多帧动效与组件网格拼接为带时间戳/状态标签的序列长图（Contact Sheet / Filmstrip）和原版对比图，既大幅节省 Agent 检视 Token，也提升 PR 人工验收效率。
+### 5.3 反哺到 Skill 与工作流的改进清单
 
-### 4.3 `nsh` 与 `nsh-design-guides` 优化建议
-
-1. **补充 NSH 0.9.0 WGSL 跨平台实战红线**：将本文第 2 节验证的 7 条红线（负内边距替代 `Fill` 的 `max_sample_offset`、`shader_transition()` 替代 macOS `ScreenTransition`、无 mipmap 替代方案、Naga `fwidth` 与 `LiveNode` 约束、静止首帧快照对齐）纳入 NSH 技能参考。
-2. **补充 `nsh test --target macos` 自动化测试注意事项**：记录 `--fps` HUD 会覆盖右上角（`x: 1165..1435, y: 4..170`）并拦截点击、`app.workCounts()` 仅限无头模式、`waitForGone` 在 JS 端应写作 `waitFor(sel, { state: "gone" })` 等差异，避免测试脚本踩坑。
+| 目标 Skill / 规则 | 具体优化项 |
+| --- | --- |
+| `subagent-prompting` | ① 强制回执增加 `Decisions & Friction` 节；② 明确可复用代理（如 QA、同域修复）保持 `waiting` 态复用 Prompt Cache，直至任务彻底完结再清理；③ 任务约束必须绑定仓库统一命令网关（`mise run`）。 |
+| `dev-workflow` | ① 补充多 worktree 并发时的“主干热修 → 子分支 `rebase` → 正常 pre-commit”规程（严禁 `--no-verify`）；② 为 UI/动效类 PR 制定 Contact Sheet / Filmstrip 拼图验收标准。 |
+| `nsh` / `nsh-design-guides` | ① 沉淀 NSH 0.9.0 WGSL 实操红线（负内边距替代 `Fill` overflow、`shader_transition()` 替代 macOS `ScreenTransition`、静止首帧 `.set()` 快照对齐）；② 记录 `nsh test --target macos` 避坑（`--fps` HUD 遮挡右上角热区、`waitFor(..., { state: "gone" })` 等）。 |
 
 ---
 
-## 5. 1:1 复刻完成后的 UX 进阶优化建议（供决策）
+## 6. 1:1 复刻完成后的 UX 演进决策建议（供后续拍板）
 
-按既定策略，本 PR 严格以 1:1 复刻原版 `/docs` 为验收目标；合并后若继续演进为 Taitide 正式产品级设计系统，结合 `ui-ux-guide` 建议按优先级评估以下四项增强：
+本 PR 严格以 1:1 复刻 `/docs` 为验收基线；合并后若推进为 Taitide 产品级设计系统，结合 `ui-ux-guide` 建议评估：
 
-1. **离屏循环动画自动休眠（守住 0% 空闲 CPU）**：目前离屏的 `GlassBadge` 与 `GlassCard` 跑马灯让顶部静止态保持 59 FPS（~8% CPU），后续可基于滚动视口可见性暂停离屏 `Animation::looped`，让静止态真正降到 0 FPS / <1% CPU。
-2. **桌面端原生菜单栏与快捷键闭环**：为 macOS/Windows 补全 `set_application_menu` 与 `⌘K` 全局命令面板唤醒，让侧边栏与组件文档支持键盘直达与搜索跳转。
-3. **触控热区与减弱动态效果精细化**：为移动端（iOS/Android）补足所有小图标按钮的 44pt/48dp `hit_slop` 扩展与底部 Sheet 适配。
-4. **向 `longbridge/nsh` 上游提交 `ScreenTransition` 修复 PR**：将本次定位的 `nsh-platform-macos-0.9.0/src/shader.rs` `sync_size` 缺失整理为最小复现与上游 PR，彻底惠及所有 NSH 桌面应用。
+1. **离屏循环动画自动休眠**：基于视口可见性暂停离屏的 `GlassBadge` 与 `GlassCard` 跑马灯，将顶部静止态从 59 FPS / ~8% CPU 压低到真正的 0 FPS / <1% CPU。
+2. **桌面端原生菜单栏与 `⌘K` 快捷键闭环**：接入 `set_application_menu` 与全局快捷键唤醒组件搜索/侧边栏导航。
+3. **移动端触控与 Sheet 深度适配**：为 iOS/Android 补齐小图标 44pt/48dp `hit_slop` 扩展与原生 Sheet 交互。
+4. **向上游 `longbridge/nsh` 提交 `ScreenTransition` 修复 PR**：整理 `nsh-platform-macos` `sync_size` 最小复现并贡献上游修复。
