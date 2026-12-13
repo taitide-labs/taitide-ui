@@ -1,9 +1,10 @@
 {
-  "name": "Taitide UI",
+  "name": "Liquid Glass UI",
   "id": "com.taitidelabs.taitideui",
   "version": "0.0.0",
   "build": 1,
-  "appearance": "system",
+  "appearance": "light",
+  "theme": "theme.json",
   "rust": ".",
   "root": "App"
 }
