@@ -430,14 +430,13 @@ fn setup_droplet_effects(
             melt_gen.replace(melt_gen.get().wrapping_add(1));
             melting.set(false);
         }
-        animate_droplets(
-            ctrl,
-            &droplets,
-            drop_count,
-            apart,
-            fit_count.get(),
-            host_w.get(),
-        );
+        let width = host_w.get();
+        let count = fit_count.get();
+        if !apart && !prev {
+            drop_count.set(0.0);
+            return;
+        }
+        animate_droplets(ctrl, &droplets, drop_count, apart, count, width);
     });
 
     fit_count
@@ -455,6 +454,7 @@ fn setup_height_effect(
     let chosen_layer = state.chosen_layer;
     let waiting = state.waiting;
     let was_open = stored(false);
+    let last_target_h = stored(HEIGHT_PT);
 
     effect(move || {
         let open = is_open.get();
@@ -478,6 +478,10 @@ fn setup_height_effect(
         let opening = open && !was_open.replace(open);
         if !open {
             was_open.replace(false);
+        }
+        let prev_h = last_target_h.replace(target_h);
+        if (target_h - prev_h).abs() < 0.5 {
+            return;
         }
         animate_host_height(
             ctrl,
