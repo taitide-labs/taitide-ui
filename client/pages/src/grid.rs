@@ -116,13 +116,15 @@ pub fn component_grid(is_sm: Memo<bool>) -> impl IntoElement {
         .children(rest.chunks(2).map(|pair| {
             view()
                 .w_full()
-                .when(is_sm.get(), |v| v.flex_row())
-                .when(!is_sm.get(), |v| v.flex_col())
+                .style_with(move |s| {
+                    if is_sm.get() {
+                        s.flex_row()
+                    } else {
+                        s.flex_col()
+                    }
+                })
                 .gap(px(12.0))
-                .children(
-                    pair.iter()
-                        .map(|entry| component_tile(entry, !is_sm.get(), is_sm)),
-                )
+                .children(pair.iter().map(|entry| component_tile(entry, false, is_sm)))
         }))
         .into_element()
 }

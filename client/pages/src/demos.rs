@@ -1,10 +1,20 @@
-//! Stage demo hook for the 21 `ComponentGrid` tiles (Wave 3 integration point).
+//! Stage demo dispatcher for all 21 `ComponentGrid` tiles.
+
+pub mod part1;
+pub mod part2;
+pub mod stage_grid;
 
 use nsh_core::prelude::*;
 use taitide_shared::tokens;
 
 /// Renders the interactive Liquid Glass showcase stage for a catalog `slug`.
 pub fn render_tile_demo(slug: &'static str) -> AnyElement {
+    if let Some(el) = part1::render_demo(slug) {
+        return el;
+    }
+    if let Some(el) = part2::render_demo(slug) {
+        return el;
+    }
     let label = slug.replace('-', " ");
     view()
         .items_center()
