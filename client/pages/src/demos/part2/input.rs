@@ -5,7 +5,7 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 use taitide_shared::icons::{IconName, icon};
 use taitide_shared::tokens;
-use taitide_shared::ui::button::glass_button;
+use taitide_shared::ui::button::GlassButton;
 use taitide_shared::ui::glass_layer::{GlassMaterial, GlassSize};
 use taitide_shared::ui::input::{
     EmailValidationError, GlassInputSize, animate_follow_offset, glass_input, glass_input_error,
@@ -37,20 +37,21 @@ fn subscribe_button(
     follow: AnimatedValue,
     submit: Rc<dyn Fn()>,
 ) -> impl IntoElement {
-    view().bind_translate_y(&follow).child(dynamic(move || {
-        let blue_hex = if dark() { 0x0a84ff } else { 0x007aff };
-        let submit = Rc::clone(&submit);
-        glass_button(if subscribed.get() {
-            "Subscribed"
-        } else {
-            "Subscribe"
+    view().bind_translate_y(&follow).child(
+        GlassButton::reactive(move || {
+            if subscribed.get() {
+                SharedString::from("Subscribed")
+            } else {
+                SharedString::from("Subscribe")
+            }
         })
         .size(GlassSize::Lg)
         .material(GlassMaterial::Tinted)
-        .tint_rgb(tokens::hex_rgb(blue_hex))
+        .tint_rgb(tokens::hex_rgb(0x007aff))
+        .pull(false)
         .test_id("demo-input-subscribe")
-        .on_press(move || submit())
-    }))
+        .on_press(move || submit()),
+    )
 }
 
 fn email_field_box(state: &EmailFormState, submit: Rc<dyn Fn()>) -> impl IntoElement {
@@ -80,7 +81,7 @@ fn email_field_box(state: &EmailFormState, submit: Rc<dyn Fn()>) -> impl IntoEle
                 .child(
                     view()
                         .absolute()
-                        .top(px(-26.0))
+                        .top(px(-32.0))
                         .left(px(0.0))
                         .px(px(16.0))
                         .child(
@@ -102,9 +103,11 @@ fn email_field_box(state: &EmailFormState, submit: Rc<dyn Fn()>) -> impl IntoEle
                         .invalid(invalid)
                         .shake_seq(shake_seq)
                         .on_change(move |next| {
-                            email.set(next);
-                            subscribed.set(false);
-                            invalid.set(false);
+                            if email.get_untracked() != next {
+                                email.set(next);
+                                subscribed.set(false);
+                                invalid.set(false);
+                            }
                         })
                         .on_submit(move |_| submit()),
                 )
@@ -171,7 +174,7 @@ fn InputDemo() -> impl IntoElement {
         .child(
             view()
                 .w_full()
-                .max_w(px(448.0))
+                .max_w(move || if is_wide.get() { px(448.0) } else { px(280.0) })
                 .gap(px(8.0))
                 .items_center()
                 .style_with(move |s| {

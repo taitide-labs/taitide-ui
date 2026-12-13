@@ -2,6 +2,7 @@
 
 use nsh_core::prelude::*;
 use taitide_shared::tokens;
+use taitide_shared::ui::dialog::{GlassDialogHost, glass_dialog_outlet};
 use taitide_shared::ui::toast::{ToastStore, glass_toaster};
 
 use crate::article::{doc_article, markdown_preview_dialog};
@@ -78,7 +79,9 @@ pub fn DocsIntroductionPage() -> impl IntoElement {
     let section_offsets = stored([0.0_f32; 3]);
     let markdown_open = signal(false);
     let toast_store = ToastStore::new();
+    let dialog_host = GlassDialogHost::new();
     provide_context(toast_store);
+    provide_context(dialog_host);
     effect(move || {
         toast_store.set_viewport_width(window().width.0);
     });
@@ -175,5 +178,6 @@ pub fn DocsIntroductionPage() -> impl IntoElement {
                 ),
         )
         .child(markdown_preview_dialog(markdown_open))
+        .child(glass_dialog_outlet(dialog_host))
         .child(glass_toaster(toast_store))
 }

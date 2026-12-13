@@ -184,14 +184,22 @@ fn article_header(markdown_open: Signal<bool>) -> impl IntoElement {
 fn section_heading(
     title: &'static str,
     idx: usize,
+    prose_base_y: Stored<f32>,
+    heading_rel_y: Stored<[f32; 3]>,
     section_offsets: Stored<[f32; 3]>,
 ) -> impl IntoElement {
     view()
         .pt(px(40.0))
         .on_layout(move |bounds: &Bounds<Points>| {
+            heading_rel_y.with(|rel| {
+                if let Some(slot) = rel.get_mut(idx) {
+                    *slot = bounds.origin.y.0;
+                }
+            });
+            let base = prose_base_y.get();
             section_offsets.with(|offsets| {
                 if let Some(slot) = offsets.get_mut(idx) {
-                    *slot = bounds.origin.y.0;
+                    *slot = base + bounds.origin.y.0;
                 }
             });
         })
@@ -235,10 +243,28 @@ fn bullet_row(lead: &'static str, body: &'static str) -> impl IntoElement {
 }
 
 fn prose_sections(section_offsets: Stored<[f32; 3]>) -> impl IntoElement {
+    let prose_base_y = stored(0.0_f32);
+    let heading_rel_y = stored([0.0_f32; 3]);
     view()
         .flex_col()
         .gap(px(20.0))
-        .child(section_heading("How it works", 0, section_offsets))
+        .on_layout(move |bounds: &Bounds<Points>| {
+            let base = bounds.origin.y.0;
+            prose_base_y.replace(base);
+            let rel = heading_rel_y.get();
+            section_offsets.with(|offsets| {
+                for (slot, rel_y) in offsets.iter_mut().zip(rel.iter().copied()) {
+                    *slot = base + rel_y;
+                }
+            });
+        })
+        .child(section_heading(
+            "How it works",
+            0,
+            prose_base_y,
+            heading_rel_y,
+            section_offsets,
+        ))
         .child(
             view()
                 .flex_col()
@@ -256,7 +282,13 @@ fn prose_sections(section_offsets: Stored<[f32; 3]>) -> impl IntoElement {
                     "The render loop runs only while a spring moves and stops completely when nothing does.",
                 )),
         )
-        .child(section_heading("Browser support", 1, section_offsets))
+        .child(section_heading(
+            "Browser support",
+            1,
+            prose_base_y,
+            heading_rel_y,
+            section_offsets,
+        ))
         .child(
             tokens::text_body(text(
                 "The glass needs WebGL2, which current desktop and mobile browsers have. Without it, or before the first frame, every component keeps its plain CSS look: never a blank box. With reduced motion the springs stand still and the badge text stops.",
@@ -264,7 +296,13 @@ fn prose_sections(section_offsets: Stored<[f32; 3]>) -> impl IntoElement {
             .line_height(px(25.5))
             .text_color(tokens::muted_foreground),
         )
-        .child(section_heading("The one rule", 2, section_offsets))
+        .child(section_heading(
+            "The one rule",
+            2,
+            prose_base_y,
+            heading_rel_y,
+            section_offsets,
+        ))
         .child(
             tokens::text_body(text(
                 "Copy the files verbatim. The look lives in the exact shader constants and spring values. Customise through props and classes, never by editing the engine.",

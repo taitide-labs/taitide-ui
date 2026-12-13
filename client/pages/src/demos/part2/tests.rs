@@ -273,9 +273,10 @@ fn demo_18_toast_cycles_notifications_in_isolated_and_context_hosts() {
     isolated.wait_for("Friday, June 12 at 10:00").unwrap();
 
     isolated.press("id:demo-toast-notify").unwrap();
-    isolated.wait_for("Backup complete").unwrap();
+    isolated.wait_for("Hollis joined the board").unwrap();
 
-    isolated.press("Backup complete").unwrap();
+    isolated.press("Hollis joined the board").unwrap();
+    isolated.wait_for("Notifications").unwrap();
     isolated.wait_for("Show less").unwrap();
     isolated.press("id:toast-show-less").unwrap();
     isolated

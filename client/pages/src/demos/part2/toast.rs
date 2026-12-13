@@ -9,12 +9,17 @@ use taitide_shared::ui::toast::{ToastAction, ToastInput, ToastStore, ToastTone, 
 use crate::demos::stage_grid::stage_grid;
 
 fn next_toast(seq: usize) -> ToastInput {
-    match seq % 3 {
+    match seq % 4 {
         0 => ToastInput::new("Message sent")
             .description("To the whole design team")
             .action(ToastAction::new("Undo")),
-        1 => ToastInput::new("Event created").description("Friday, June 12 at 10:00"),
-        _ => ToastInput::new("Backup complete").tone(ToastTone::Success),
+        1 => ToastInput::new("Event created")
+            .description("Friday, June 12 at 10:00")
+            .action(ToastAction::new("Undo")),
+        2 => ToastInput::new("Hollis joined the board").tone(ToastTone::Success),
+        _ => ToastInput::new("Invoice sent")
+            .description("Inès Moreau · $240.00")
+            .action(ToastAction::new("Undo")),
     }
 }
 
