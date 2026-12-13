@@ -1,0 +1,16 @@
+id: no-headless-realtime-wait
+language: rust
+severity: error
+files:
+  - "client/**/tests.rs"
+  - "client/**/tests/**/*.rs"
+message: "禁止在 Headless 测试中调用实时等待 .wait(...)：避免依赖真实墙钟时间引入偶发抖动，请使用 Clock::manual(...) 配合 app.fast_forward(...)、app.run_for(...) 或 app.wait_for(...)"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: field_expression
+    has:
+      field: field
+      kind: field_identifier
+      regex: "^wait$"

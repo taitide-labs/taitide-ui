@@ -1,0 +1,15 @@
+id: no-svg-mask
+language: rust
+severity: error
+files:
+  - "client/**/*.rs"
+ignores:
+  - "**/tests.rs"
+  - "**/tests/**/*.rs"
+message: "禁止在 SVG 标记中使用 <mask：NSH 的 svg::drawing 会忽略 SVG <mask> 导致图形渲染异常，请改用分段 opacity 或纯矢量路径烘焙"
+rule:
+  any:
+    - kind: string_literal
+      regex: "(?i)<mask"
+    - kind: raw_string_literal
+      regex: "(?i)<mask"
