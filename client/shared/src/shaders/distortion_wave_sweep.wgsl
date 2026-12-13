@@ -35,7 +35,7 @@ fn bezier_ease(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     }
     var lo = 0.0;
     var hi = 1.0;
-    for (var i: i32 = 0; i < 12; i = i + 1) {
+    for (var i: i32 = 0; i < 8; i = i + 1) {
         let mid = 0.5 * (lo + hi);
         if (bezier_sample(mid, x1, x2) < x) {
             lo = mid;
@@ -87,46 +87,41 @@ fn edge_sdf(p: vec2f, half_size: vec2f, radius: f32) -> f32 {
     return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-fn sample_side(which_to: bool, pt: vec2f, blur_r: f32, phase: f32) -> vec3f {
-    let inv = vec2f(1.0) / max(nsh.size, vec2f(1.0));
+fn sample_one(which_to: bool, pt: vec2f, inv: vec2f) -> vec3f {
     let uv = clamp(pt * inv, vec2f(0.0005), vec2f(0.9995));
+    return select(sample_from(uv).rgb, sample_to(uv).rgb, which_to);
+}
+
+fn sample_side(which_to: bool, pt: vec2f, blur_r: f32, phase: f32, inv: vec2f) -> vec3f {
     if (blur_r < 0.5) {
-        return select(sample_from(uv).rgb, sample_to(uv).rgb, which_to);
+        return sample_one(which_to, pt, inv);
     }
-    let taps = select(8, 16, blur_r > 7.0);
-    var acc = vec3f(0.0);
-    for (var i: i32 = 0; i < 16; i = i + 1) {
+    let taps = select(3, 5, blur_r > 3.5);
+    var acc = sample_one(which_to, pt, inv);
+    for (var i: i32 = 1; i < 5; i = i + 1) {
         if (i >= taps) {
             break;
         }
-        let fi = f32(i) + 0.5;
+        let fi = f32(i);
         let a = fi * GOLDEN_ANGLE + phase;
         let off = vec2f(cos(a), sin(a)) * sqrt(fi / f32(taps)) * blur_r;
-        let suv = clamp((pt + off) * inv, vec2f(0.0005), vec2f(0.9995));
-        acc = acc + select(sample_from(suv).rgb, sample_to(suv).rgb, which_to);
+        acc = acc + sample_one(which_to, pt + off, inv);
     }
     return acc / f32(taps);
 }
 
-fn lensed_sample(which_to: bool, pt: vec2f, split: vec2f, blur_r: f32, phase: f32) -> vec3f {
+fn lensed_sample(which_to: bool, pt: vec2f, split: vec2f, blur_r: f32, phase: f32, inv: vec2f) -> vec3f {
+    let center = sample_side(which_to, pt, blur_r, phase, inv);
     if (dot(split, split) < 0.0625) {
-        return sample_side(which_to, pt, blur_r, phase);
+        return center;
     }
-    var out_c = vec3f(0.0);
-    let w0 = vec3f(0.571, 0.0, 0.0);
-    let w1 = vec3f(0.343, 0.206, 0.0);
-    let w2 = vec3f(0.086, 0.588, 0.086);
-    let w3 = vec3f(0.0, 0.206, 0.343);
-    let w4 = vec3f(0.0, 0.0, 0.571);
-    out_c = out_c + sample_side(which_to, pt - split, blur_r, phase) * w0;
-    out_c = out_c + sample_side(which_to, pt - split * 0.5, blur_r, phase) * w1;
-    out_c = out_c + sample_side(which_to, pt, blur_r, phase) * w2;
-    out_c = out_c + sample_side(which_to, pt + split * 0.5, blur_r, phase) * w3;
-    out_c = out_c + sample_side(which_to, pt + split, blur_r, phase) * w4;
-    return out_c;
+    let r_ch = sample_one(which_to, pt - split, inv).r;
+    let b_ch = sample_one(which_to, pt + split, inv).b;
+    return vec3f(mix(center.r, r_ch, 0.72), center.g, mix(center.b, b_ch, 0.72));
 }
 
 fn shade(uv: vec2f) -> vec4f {
+    let inv = vec2f(1.0) / max(nsh.size, vec2f(1.0));
     let p = uv * nsh.size;
     let is_ring = uniforms.config0.x > 1.5;
     let is_horiz = uniforms.config0.x > 0.5 && uniforms.config0.x < 1.5;
@@ -208,21 +203,7 @@ fn shade(uv: vec2f) -> vec4f {
 
     let bu = wd / max(select(uniforms.blur0.z, uniforms.blur0.y, wd > 0.0), 1.0);
     let blur_r = energy * uniforms.blur0.x * exp(-bu * bu) * held;
-    let phase = (dither(p * nsh.scale) + 0.5) * 2.0 * PI;
-
     let cover = select(1.0, smoothstep(-COVER_ZONE, COVER_ZONE, wd), since_launch > 0.0);
-    var col = vec3f(0.0);
-    if (same_screen) {
-        col = lensed_sample(false, sample_pt, split, blur_r, phase);
-    } else {
-        if (wd <= COVER_ZONE + 6.0 && cover < 1.0) {
-            col = lensed_sample(true, sample_pt, split, blur_r, phase);
-        }
-        if (cover > 0.0) {
-            let from_c = lensed_sample(false, sample_pt, split, blur_r, phase);
-            col = mix(col, from_c, cover);
-        }
-    }
 
     let c_pos = p - nsh.size * 0.5;
     let inset = max(-edge_sdf(c_pos, nsh.size * 0.5, uniforms.rim0.z), 0.0);
@@ -272,6 +253,28 @@ fn shade(uv: vec2f) -> vec4f {
         let twinkle = 0.5 + 0.5 * sin(t * 8.0 + ch * 40.0);
         let wake_fade = 1.0 - smoothstep(0.05, 1.0, -wd / max(uniforms.band0.y, 1.0));
         speck = step(1.0 - uniforms.meta0.w * 0.35, ch) * dot_cov * twinkle * wake_fade * glow;
+    }
+
+    let band_energy = max(band_a, speck);
+    let rim_energy = max(rim_a, hair_a);
+    let pure_side = same_screen || cover <= 0.001 || cover >= 0.999;
+    if (band_energy < 0.005 && rim_energy < 0.005 && blur_r < 0.5 && dot(split, split) < 0.0625 && pure_side) {
+        let use_to = !same_screen && cover <= 0.001;
+        return vec4f(sample_one(use_to, sample_pt, inv), 1.0);
+    }
+
+    let phase = (dither(p * nsh.scale) + 0.5) * 2.0 * PI;
+    var col = vec3f(0.0);
+    if (same_screen) {
+        col = lensed_sample(false, sample_pt, split, blur_r, phase, inv);
+    } else {
+        if (cover < 0.999) {
+            col = lensed_sample(true, sample_pt, split, blur_r, phase, inv);
+        }
+        if (cover > 0.001) {
+            let from_c = lensed_sample(false, sample_pt, split, blur_r, phase, inv);
+            col = mix(col, from_c, cover);
+        }
     }
 
     let a_comb = 1.0 - (1.0 - band_a) * (1.0 - rim_a);

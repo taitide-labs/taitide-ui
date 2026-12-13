@@ -29,7 +29,7 @@ type ShownCallback = Rc<dyn Fn(bool)>;
 
 const PAD_PT: f32 = 24.0;
 const APART_FACTOR: f32 = 1.25;
-const FOLLOW_OFFSET_PT: f32 = 44.0;
+const FOLLOW_OFFSET_PT: f32 = 6.0;
 
 const INPUT_OPTICS: GlassOptics = GlassOptics {
     saturation: 1.55,
@@ -865,40 +865,40 @@ fn render_input_error(cfg: GlassInputError) -> AnyElement {
     view()
         .relative()
         .w_full()
-        .h(px(0.0))
+        .items_center()
+        .style_with(move |s| {
+            if pill_visible.get() {
+                s.pt(px(8.0))
+            } else {
+                s.h(px(0.0))
+            }
+        })
         .child(when(
             move || pill_visible.get(),
             move || {
                 let message = message.clone();
                 view()
-                    .absolute()
-                    .top(px(6.0))
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .items_center()
+                    .px(px(14.0))
+                    .py(px(6.0))
+                    .rounded_full()
+                    .bg(error_pill_bg)
                     .pointer_events(PointerEvents::None)
+                    .bind_translate_y(&pill_y)
+                    .bind_scale(&pill_scale)
+                    .bind_opacity(&pill_opacity)
                     .child(
-                        view()
-                            .px(px(14.0))
-                            .py(px(6.0))
-                            .rounded_full()
-                            .bg(error_pill_bg)
-                            .bind_translate_y(&pill_y)
-                            .bind_scale(&pill_scale)
-                            .bind_opacity(&pill_opacity)
-                            .child(
-                                text(move || message.get())
-                                    .text_size(px(14.0))
-                                    .line_height(px(20.0))
-                                    .text_color(error_pill_fg),
-                            ),
+                        text(move || message.get())
+                            .text_size(px(13.0))
+                            .line_height(px(18.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(error_pill_fg),
                     )
             },
         ))
         .into_element()
 }
 
-/// Smoothly animates an adjacent control's vertical offset (`0 <-> 44pt`) when an error pill appears.
+/// Smoothly animates an adjacent control's vertical follow offset when an error pill appears.
 pub fn animate_follow_offset(offset: &AnimatedValue, shown: bool) {
     let target = if shown { FOLLOW_OFFSET_PT } else { 0.0 };
     animate_timing(offset, target, 250.0, Easing::Bezier(0.2, 0.8, 0.2, 1.0));
@@ -969,14 +969,16 @@ fn animate_pill_enter(y: AnimatedValue, scale: AnimatedValue, opacity: AnimatedV
         opacity.set(1.0);
         return;
     }
-    y.set(20.0);
-    scale.set(0.9);
+    y.set(8.0);
+    scale.set(0.94);
     opacity.set(0.0);
-    let omega = std::f32::consts::TAU / (0.2 * 1.2);
-    let spring = spring_omega_zeta(omega, 0.8);
-    animate_raw_spring(&y, 0.0, spring);
-    animate_raw_spring(&scale, 1.0, spring);
-    animate_timing(&opacity, 1.0, 180.0, Easing::EaseOut);
+    drop(request_animation_frame(move |_| {
+        let omega = std::f32::consts::TAU / (0.2 * 1.2);
+        let spring = spring_omega_zeta(omega, 0.8);
+        animate_raw_spring(&y, 0.0, spring);
+        animate_raw_spring(&scale, 1.0, spring);
+        animate_timing(&opacity, 1.0, 180.0, Easing::EaseOut);
+    }));
 }
 
 fn animate_pill_exit(
@@ -1032,9 +1034,9 @@ fn fallback_border_color(shader_ready: bool) -> AdaptiveColor {
 }
 
 fn error_pill_bg() -> AdaptiveColor {
-    AdaptiveColor::new(rgba(0xce2c3c1f), rgba(0xff5c6c29))
+    AdaptiveColor::new(rgba(0xd93045f2), rgba(0xe5485df2))
 }
 
 fn error_pill_fg() -> AdaptiveColor {
-    AdaptiveColor::new(rgb(0xa12d39), rgb(0xffa3ac))
+    AdaptiveColor::new(white(), white())
 }

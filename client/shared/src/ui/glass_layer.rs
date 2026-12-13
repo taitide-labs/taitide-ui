@@ -671,37 +671,47 @@ pub fn glass_underlay(
 ) -> AnyElement {
     let surface_fn = std::rc::Rc::new(surface_rgb);
     let tint_fn = std::rc::Rc::new(tint_rgb);
+    let backdrop_epoch = crate::sweep::use_sweep().map(|s| s.backdrop_epoch());
     when(
         move || shaders_available() && liquid_glass_shader().is_some(),
         move || {
-            let Some(program) = liquid_glass_shader() else {
-                return view().into_element();
-            };
-            let pad = px(-config.pad);
-            let s_fn = std::rc::Rc::clone(&surface_fn);
-            let t_fn = std::rc::Rc::clone(&tint_fn);
-            let base = shader()
-                .source(program)
-                .absolute()
-                .top(pad)
-                .right(pad)
-                .bottom(pad)
-                .left(pad)
-                .pointer_events(PointerEvents::None)
-                .render_scale(config.render_scale)
-                .on_ready(move || ready.set(true))
-                .on_error(move |_: &nsh_core::element::ShaderErrorEvent| ready.set(false))
-                .uniform("surface_rgb", move || {
-                    let [r, g, b] = s_fn();
-                    [r, g, b, 1.0]
-                })
-                .uniform("tint_rgb", move || {
-                    let [r, g, b] = t_fn();
-                    [r, g, b, 1.0]
-                })
-                .uniform("border_rgb", [1.0_f32, 1.0, 1.0, 1.0]);
-            let base = bind_animated_uniforms(base, ctrl);
-            bind_optical_uniforms(base, config).into_element()
+            let s_outer = std::rc::Rc::clone(&surface_fn);
+            let t_outer = std::rc::Rc::clone(&tint_fn);
+            dynamic(move || {
+                let _theme = dark();
+                if let Some(ep) = backdrop_epoch {
+                    let _ = ep.get();
+                }
+                let Some(program) = liquid_glass_shader() else {
+                    return view().into_element();
+                };
+                let pad = px(-config.pad);
+                let s_fn = std::rc::Rc::clone(&s_outer);
+                let t_fn = std::rc::Rc::clone(&t_outer);
+                let base = shader()
+                    .source(program)
+                    .absolute()
+                    .top(pad)
+                    .right(pad)
+                    .bottom(pad)
+                    .left(pad)
+                    .pointer_events(PointerEvents::None)
+                    .render_scale(config.render_scale)
+                    .on_ready(move || ready.set(true))
+                    .on_error(move |_: &nsh_core::element::ShaderErrorEvent| ready.set(false))
+                    .uniform("surface_rgb", move || {
+                        let [r, g, b] = s_fn();
+                        [r, g, b, 1.0]
+                    })
+                    .uniform("tint_rgb", move || {
+                        let [r, g, b] = t_fn();
+                        [r, g, b, 1.0]
+                    })
+                    .uniform("border_rgb", [1.0_f32, 1.0, 1.0, 1.0]);
+                let base = bind_animated_uniforms(base, ctrl);
+                bind_optical_uniforms(base, config).into_element()
+            })
+            .into_element()
         },
     )
     .into_element()

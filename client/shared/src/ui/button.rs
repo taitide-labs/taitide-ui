@@ -13,6 +13,7 @@ use crate::icons::{IconName, icon};
 use crate::motion::{PULL_RELEASE, animate_spring};
 use crate::tokens::{
     BORDER_HAIRLINE, RADIUS_PILL, foreground, primary, primary_foreground, ring, stage_rgb,
+    surface_rgb,
 };
 use crate::ui::glass_layer::{
     GlassLayerController, GlassMaterial, GlassOptics, GlassSize, GlassUnderlayConfig,
@@ -106,7 +107,7 @@ fn resolve_tint_rgb(material: GlassMaterial, custom: Option<[f32; 3]>, is_dark: 
         return rgb;
     }
     match material {
-        GlassMaterial::Clear | GlassMaterial::Frosted => [1.0, 1.0, 1.0],
+        GlassMaterial::Clear | GlassMaterial::Frosted => surface_rgb(is_dark),
         GlassMaterial::Tinted => {
             if is_dark {
                 [0.957, 0.957, 0.961]

@@ -11,7 +11,7 @@ use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::icons::{IconName, icon};
-use crate::tokens::{BORDER_HAIRLINE, RADIUS_PILL, foreground, ring, stage_rgb};
+use crate::tokens::{BORDER_HAIRLINE, RADIUS_PILL, foreground, ring, stage_rgb, surface_rgb};
 use crate::ui::glass_layer::{
     GlassLayerController, GlassMaterial, GlassOptics, GlassSize, GlassUnderlayConfig,
     glass_underlay,
@@ -554,7 +554,12 @@ impl IntoElement for GlassButtonGroup {
                 render_scale: 1.0,
             },
             move || stage_rgb(dark()),
-            move || custom_tint.unwrap_or([1.0, 1.0, 1.0]),
+            move || {
+                custom_tint.unwrap_or_else(|| match material {
+                    GlassMaterial::Clear | GlassMaterial::Frosted => surface_rgb(dark()),
+                    GlassMaterial::Tinted => [1.0, 1.0, 1.0],
+                })
+            },
             ready,
         );
         let (ink, bg_fallback, border_fallback) =

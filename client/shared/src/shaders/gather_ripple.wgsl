@@ -12,11 +12,16 @@ struct Uniforms {
     split_px: f32,
 }
 
+const PI: f32 = 3.14159265359;
 const GOLDEN_ANGLE: f32 = 2.39996323;
 
 fn ease_smooth(t: f32) -> f32 {
     let x = clamp(t, 0.0, 1.0);
     return x * x * (3.0 - 2.0 * x);
+}
+
+fn ign_phase(p: vec2f) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715)))) * 2.0 * PI;
 }
 
 fn sample_page(pt: vec2f, use_to: bool) -> vec3f {
@@ -25,18 +30,18 @@ fn sample_page(pt: vec2f, use_to: bool) -> vec3f {
     return select(sample_from(uv).rgb, sample_to(uv).rgb, use_to);
 }
 
-fn soft_page(pt: vec2f, r: f32, use_to: bool) -> vec3f {
+fn soft_page(pt: vec2f, r: f32, use_to: bool, phase: f32) -> vec3f {
     if (r < 0.4) {
         return sample_page(pt, use_to);
     }
     var acc = sample_page(pt, use_to);
-    for (var i: i32 = 1; i < 12; i = i + 1) {
+    for (var i: i32 = 1; i < 6; i = i + 1) {
         let fi = f32(i);
-        let a = fi * GOLDEN_ANGLE;
-        let off = vec2f(cos(a), sin(a)) * sqrt(fi / 12.0) * r;
+        let a = fi * GOLDEN_ANGLE + phase;
+        let off = vec2f(cos(a), sin(a)) * sqrt(fi / 6.0) * r;
         acc = acc + sample_page(pt + off, use_to);
     }
-    return acc / 12.0;
+    return acc / 6.0;
 }
 
 fn shade(uv: vec2f) -> vec4f {
@@ -93,7 +98,8 @@ fn shade(uv: vec2f) -> vec4f {
     }
 
     let sp = px + move_px;
-    var col = soft_page(sp, blur, use_to);
+    let phase = ign_phase(px * nsh.scale);
+    var col = soft_page(sp, blur, use_to, phase);
     let split = crest * ring * uniforms.split_px * scale * within;
     if (split > 0.3) {
         col = vec3f(

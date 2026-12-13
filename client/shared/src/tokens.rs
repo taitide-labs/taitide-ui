@@ -243,19 +243,19 @@ pub fn control_surface_rgb(is_dark: bool) -> [f32; 3] {
     }
 }
 
-/// Control resting frosted center tint (`#f9fafc` light / `#2a2c31` dark).
+/// Control resting frosted center tint (`#f9fafc` light / `#ffffff` dark).
 pub fn control_frost_center_rgb(is_dark: bool) -> [f32; 3] {
     if is_dark {
-        hex_rgb(0x2a2c31)
+        hex_rgb(0xffffff)
     } else {
         hex_rgb(0xf9fafc)
     }
 }
 
-/// Control resting frosted edge tint (`#e2e4e9` light / `#1c1d21` dark).
+/// Control resting frosted edge tint (`#e2e4e9` light / `#e8eaef` dark).
 pub fn control_frost_edge_rgb(is_dark: bool) -> [f32; 3] {
     if is_dark {
-        hex_rgb(0x1c1d21)
+        hex_rgb(0xe8eaef)
     } else {
         hex_rgb(0xe2e4e9)
     }

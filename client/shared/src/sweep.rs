@@ -1,4 +1,4 @@
-//! Root `screen_transition()` controller for Theme Band Sweep, Distortion Waves, and Toast Gather.
+//! Root nested `shader_transition()` controller for Theme Band Sweep, Distortion Waves, and Toast Gather.
 
 use std::time::Duration;
 
@@ -8,8 +8,13 @@ use nsh_core::shader::{TransitionKey, UniformValue};
 use crate::shaders::{distortion_wave_sweep_shader, gather_ripple_shader, theme_band_sweep_shader};
 use crate::tokens::{hex_rgb, rgb_to_oklab};
 
-const ROOT_TRANSITION_DURATION: Duration = Duration::from_millis(2200);
-const ROOT_DURATION_SECS: f32 = 2.2;
+const THEME_TRANSITION_DURATION: Duration = Duration::from_millis(2200);
+const THEME_DURATION_SECS: f32 = 2.2;
+const WAVE_TRANSITION_DURATION: Duration = Duration::from_millis(1200);
+const WAVE_DURATION_SECS: f32 = 1.2;
+const GATHER_TRANSITION_DURATION: Duration = Duration::from_millis(900);
+const GATHER_DURATION_SECS: f32 = 0.9;
+const BACKDROP_SETTLE_DELAY: Duration = Duration::from_millis(2280);
 
 /// Origin direction for [`WaveSweepConfig`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -67,13 +72,6 @@ impl Default for WaveSweepConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SweepKind {
-    Theme,
-    Wave,
-    Gather,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ThemeParams {
     to_dark: bool,
@@ -87,14 +85,16 @@ struct WaveParams {
     is_light: bool,
 }
 
-/// `Copy` context handle driving the single root `screen_transition()`.
+/// `Copy` context handle driving the nested root `shader_transition()` wrappers.
 #[derive(Clone, Copy)]
 pub struct SweepController {
-    kind: Signal<SweepKind>,
     theme_params: Signal<ThemeParams>,
     wave_params: Signal<WaveParams>,
     gather_origin: Signal<[f32; 2]>,
-    key: Signal<u64>,
+    theme_seq: Signal<u64>,
+    wave_seq: Signal<u64>,
+    gather_seq: Signal<u64>,
+    backdrop_epoch: Signal<u64>,
     dark_mode: Signal<bool>,
 }
 
@@ -102,6 +102,11 @@ impl SweepController {
     /// Reads the current dark-mode signal (reactive).
     pub fn is_dark(&self) -> bool {
         self.dark_mode.get()
+    }
+
+    /// Returns the reactive epoch bumped once a theme transition finishes unmasking children.
+    pub fn backdrop_epoch(&self) -> Signal<u64> {
+        self.backdrop_epoch
     }
 
     /// Triggers the glimm-style theme band sweep and updates the NSH color scheme in one batch.
@@ -118,34 +123,26 @@ impl SweepController {
             });
             return;
         }
-        let hue_seed = ((self.key.get() % 7) as f32) * 0.055;
+        let hue_seed = ((self.theme_seq.get_untracked() % 7) as f32) * 0.055;
         let params = ThemeParams {
             to_dark,
             origin: [origin.0, origin.1],
             hue_seed,
         };
-        let needs_switch = self.kind.get() != SweepKind::Theme;
-        if needs_switch {
-            let ctrl = *self;
-            batch(|| {
-                ctrl.theme_params.set(params);
-                ctrl.kind.set(SweepKind::Theme);
-            });
-            drop(request_animation_frame(move |_| {
-                batch(|| {
-                    ctrl.dark_mode.set(to_dark);
-                    set_color_scheme(appearance);
-                    ctrl.key.update(|k| *k = k.wrapping_add(1));
-                });
-            }));
-        } else {
-            batch(|| {
-                self.theme_params.set(params);
-                self.dark_mode.set(to_dark);
-                set_color_scheme(appearance);
-                self.key.update(|k| *k = k.wrapping_add(1));
-            });
-        }
+        let next_seq = self.theme_seq.get_untracked().wrapping_add(1);
+        batch(|| {
+            self.theme_params.set(params);
+            self.dark_mode.set(to_dark);
+            set_color_scheme(appearance);
+            self.theme_seq.set(next_seq);
+        });
+        let epoch = self.backdrop_epoch;
+        let theme_seq = self.theme_seq;
+        drop(set_timeout(BACKDROP_SETTLE_DELAY, move || {
+            if theme_seq.get_untracked() == next_seq {
+                epoch.update(|n| *n = n.wrapping_add(1));
+            }
+        }));
     }
 
     /// Triggers a Distortion Waves full-screen sweep around `on_swap`.
@@ -156,27 +153,13 @@ impl SweepController {
         }
         let params = WaveParams {
             config,
-            is_light: !self.dark_mode.get(),
+            is_light: !self.dark_mode.get_untracked(),
         };
-        if self.kind.get() != SweepKind::Wave {
-            let ctrl = *self;
-            batch(|| {
-                ctrl.wave_params.set(params);
-                ctrl.kind.set(SweepKind::Wave);
-            });
-            drop(request_animation_frame(move |_| {
-                batch(|| {
-                    on_swap();
-                    ctrl.key.update(|k| *k = k.wrapping_add(1));
-                });
-            }));
-        } else {
-            batch(|| {
-                self.wave_params.set(params);
-                on_swap();
-                self.key.update(|k| *k = k.wrapping_add(1));
-            });
-        }
+        batch(|| {
+            self.wave_params.set(params);
+            on_swap();
+            self.wave_seq.update(|k| *k = k.wrapping_add(1));
+        });
     }
 
     /// Triggers the Toast page-gather lean and outward ripple toward `origin`.
@@ -185,21 +168,10 @@ impl SweepController {
             return;
         }
         let pt = [origin.0, origin.1];
-        if self.kind.get() != SweepKind::Gather {
-            let ctrl = *self;
-            batch(|| {
-                ctrl.gather_origin.set(pt);
-                ctrl.kind.set(SweepKind::Gather);
-            });
-            drop(request_animation_frame(move |_| {
-                ctrl.key.update(|k| *k = k.wrapping_add(1));
-            }));
-        } else {
-            batch(|| {
-                self.gather_origin.set(pt);
-                self.key.update(|k| *k = k.wrapping_add(1));
-            });
-        }
+        batch(|| {
+            self.gather_origin.set(pt);
+            self.gather_seq.update(|k| *k = k.wrapping_add(1));
+        });
     }
 }
 
@@ -334,16 +306,28 @@ fn wave_type_code(from: SweepFrom) -> (f32, f32) {
     }
 }
 
-fn build_theme_transition(params: Signal<ThemeParams>, key: Signal<u64>) -> AnyElement {
+fn wrap_theme_transition(
+    child: AnyElement,
+    params: Signal<ThemeParams>,
+    seq: Signal<u64>,
+) -> AnyElement {
     let Some(program) = theme_band_sweep_shader() else {
-        return view().into_element();
+        return view()
+            .flex_1()
+            .w_full()
+            .h_full()
+            .child(child)
+            .into_element();
     };
-    screen_transition()
+    shader_transition()
+        .flex_1()
+        .w_full()
+        .h_full()
         .source(program)
-        .duration(ROOT_TRANSITION_DURATION)
-        .value(move || TransitionKey::from(key.get() as f64))
+        .duration(THEME_TRANSITION_DURATION)
+        .value(move || TransitionKey::from(seq.get() as f64))
         .uniform("origin", move || params.get().origin)
-        .uniform("duration_s", ROOT_DURATION_SECS)
+        .uniform("duration_s", THEME_DURATION_SECS)
         .uniform("gather_s", 0.62_f32)
         .uniform("hue_seed", move || params.get().hue_seed)
         .uniform("dusk", 0.09_f32)
@@ -353,17 +337,30 @@ fn build_theme_transition(params: Signal<ThemeParams>, key: Signal<u64>) -> AnyE
         .uniform("pal_b", move || theme_palette(params.get().to_dark).1)
         .uniform("pal_c", move || theme_palette(params.get().to_dark).2)
         .uniform("pal_d", move || theme_palette(params.get().to_dark).3)
+        .child(child)
         .into_element()
 }
 
-fn build_wave_transition(params: Signal<WaveParams>, key: Signal<u64>) -> AnyElement {
+fn wrap_wave_transition(
+    child: AnyElement,
+    params: Signal<WaveParams>,
+    seq: Signal<u64>,
+) -> AnyElement {
     let Some(program) = distortion_wave_sweep_shader() else {
-        return view().into_element();
+        return view()
+            .flex_1()
+            .w_full()
+            .h_full()
+            .child(child)
+            .into_element();
     };
-    screen_transition()
+    shader_transition()
+        .flex_1()
+        .w_full()
+        .h_full()
         .source(program)
-        .duration(ROOT_TRANSITION_DURATION)
-        .value(move || TransitionKey::from(key.get() as f64))
+        .duration(WAVE_TRANSITION_DURATION)
+        .value(move || TransitionKey::from(seq.get() as f64))
         .uniform("source_rect", move || params.get().config.source_rect)
         .uniform("config0", move || {
             let p = params.get();
@@ -375,7 +372,7 @@ fn build_wave_transition(params: Signal<WaveParams>, key: Signal<u64>) -> AnyEle
                 if p.config.same_screen { 1.0 } else { 0.0 },
             ]
         })
-        .uniform("timing0", [ROOT_DURATION_SECS, 0.25, 1.85, 1.9])
+        .uniform("timing0", [WAVE_DURATION_SECS, 0.14, 1.0, 1.05])
         .uniform("lens0", [24.0_f32, 110.0, 0.55, 16.0])
         .uniform("blur0", move || {
             if params.get().is_light {
@@ -410,34 +407,47 @@ fn build_wave_transition(params: Signal<WaveParams>, key: Signal<u64>) -> AnyEle
             let p = params.get();
             build_palette_lab(p.config.palette, p.is_light).behind
         })
+        .child(child)
         .into_element()
 }
 
-fn build_gather_transition(origin: Signal<[f32; 2]>, key: Signal<u64>) -> AnyElement {
+fn wrap_gather_transition(
+    child: AnyElement,
+    origin: Signal<[f32; 2]>,
+    seq: Signal<u64>,
+) -> AnyElement {
     let Some(program) = gather_ripple_shader() else {
-        return view().into_element();
+        return view()
+            .flex_1()
+            .w_full()
+            .h_full()
+            .child(child)
+            .into_element();
     };
-    screen_transition()
+    shader_transition()
+        .flex_1()
+        .w_full()
+        .h_full()
         .source(program)
-        .duration(ROOT_TRANSITION_DURATION)
-        .value(move || TransitionKey::from(key.get() as f64))
+        .duration(GATHER_TRANSITION_DURATION)
+        .value(move || TransitionKey::from(seq.get() as f64))
         .uniform("origin", move || origin.get())
-        .uniform("duration_s", ROOT_DURATION_SECS)
+        .uniform("duration_s", GATHER_DURATION_SECS)
         .uniform("span", 420.0_f32)
-        .uniform("gather_in_s", 0.36_f32)
-        .uniform("release_s", 0.22_f32)
-        .uniform("run_s", 1.1_f32)
+        .uniform("gather_in_s", 0.20_f32)
+        .uniform("release_s", 0.15_f32)
+        .uniform("run_s", 0.60_f32)
         .uniform("haze_px", 16.0_f32)
         .uniform("crest_px", 22.0_f32)
         .uniform("trough_px", 8.0_f32)
         .uniform("wake_px", 14.0_f32)
         .uniform("split_px", 2.0_f32)
+        .child(child)
         .into_element()
 }
 
-/// Mounts the [`SweepController`] context and single root `screen_transition()` around `content`.
+/// Mounts the [`SweepController`] context and nested `shader_transition()` wrappers around `content`.
 pub fn sweep_root<E: IntoElement>(content: impl FnOnce() -> E) -> impl IntoElement {
-    let kind = signal(SweepKind::Theme);
     let theme_params = signal(ThemeParams {
         to_dark: false,
         origin: [1200.0, 32.0],
@@ -448,27 +458,26 @@ pub fn sweep_root<E: IntoElement>(content: impl FnOnce() -> E) -> impl IntoEleme
         is_light: true,
     });
     let gather_origin = signal([1360.0_f32, 64.0]);
-    let key = signal(0_u64);
+    let theme_seq = signal(0_u64);
+    let wave_seq = signal(0_u64);
+    let gather_seq = signal(0_u64);
+    let backdrop_epoch = signal(0_u64);
     let dark_mode = signal(dark());
 
     let controller = SweepController {
-        kind,
         theme_params,
         wave_params,
         gather_origin,
-        key,
+        theme_seq,
+        wave_seq,
+        gather_seq,
+        backdrop_epoch,
         dark_mode,
     };
     provide_context(controller);
 
-    let child = content();
-    let root_transition = when(shaders_available, move || {
-        dynamic(move || match kind.get() {
-            SweepKind::Theme => build_theme_transition(theme_params, key),
-            SweepKind::Wave => build_wave_transition(wave_params, key),
-            SweepKind::Gather => build_gather_transition(gather_origin, key),
-        })
-    });
-
-    view().flex_1().child(child).child(root_transition)
+    let child = content().into_element();
+    let inner = wrap_gather_transition(child, gather_origin, gather_seq);
+    let middle = wrap_wave_transition(inner, wave_params, wave_seq);
+    wrap_theme_transition(middle, theme_params, theme_seq)
 }

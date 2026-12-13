@@ -20,7 +20,7 @@ mod tests;
 const TRIGGER_HEIGHT_PT: f32 = 48.0;
 const MENU_MIN_WIDTH_PT: f32 = 200.0;
 const SUBMENU_MIN_WIDTH_PT: f32 = 176.0;
-const PANEL_PAD_PT: f32 = 24.0;
+const PANEL_PAD_PT: f32 = 36.0;
 
 type ActionCallback = Rc<dyn Fn()>;
 type CheckedCallback = Rc<dyn Fn(bool)>;
@@ -576,6 +576,17 @@ fn render_entries_surface(
         .gap(px(2.0))
         .min_w(px(min_width))
         .p(px(6.0))
+        .rounded(px(24.0))
+        .border_1()
+        .style_with(move |s| {
+            if sub_ready.get() {
+                s.border_color(rgba(0x0000_0000)).bg(rgba(0x0000_0000))
+            } else {
+                s.border_color(tokens::border_strong())
+                    .bg(tokens::surface().opacity(0.92))
+                    .shadow_xl()
+            }
+        })
         .on_layout(move |bounds: &Bounds<Points>| sub_ctrl.sync_layout(bounds))
         .child(underlay);
 
@@ -671,13 +682,7 @@ impl IntoElement for GlassMenu {
             .align(self.align)
             .offset(self.offset)
             .margin(px(8.0))
-            .popup_style(|s| {
-                s.rounded(px(24.0))
-                    .border_1()
-                    .border_color(tokens::border_strong)
-                    .bg(move || tokens::surface().opacity(0.92))
-                    .shadow_xl()
-            })
+            .popup_style(|s| s.bg(transparent_black()))
             .on_open_change(move |event: &MenuEvent| {
                 if let MenuEvent::OpenChange(next, _reason) = event {
                     if let Some(ext) = controlled {

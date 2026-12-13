@@ -20,7 +20,7 @@ use crate::ui::glass_layer::{
 mod tests;
 
 const TRIGGER_PAD_PT: f32 = 16.0;
-const PANEL_PAD_PT: f32 = 24.0;
+const PANEL_PAD_PT: f32 = 36.0;
 const DEFAULT_TRIGGER_W: f32 = 160.0;
 const DEFAULT_TRIGGER_H: f32 = 44.0;
 const DEFAULT_PANEL_W: f32 = 220.0;
@@ -71,6 +71,7 @@ pub struct GlassPopupController {
     panel_scale_x: AnimatedValue,
     panel_scale_y: AnimatedValue,
     panel_offset_y: AnimatedValue,
+    trigger_opacity: AnimatedValue,
     trigger_label_opacity: AnimatedValue,
 }
 
@@ -91,7 +92,7 @@ impl GlassPopupController {
         );
         let initial_opacity = if initial_open { 1.0 } else { 0.0 };
         let initial_scale = if initial_open { 1.0 } else { 0.90 };
-        let initial_label = if initial_open && !matches!(mode, PopupMode::Gooey) {
+        let initial_trigger_vis = if initial_open && !matches!(mode, PopupMode::Gooey) {
             0.0
         } else {
             1.0
@@ -107,7 +108,8 @@ impl GlassPopupController {
             panel_scale_x: animated_value(initial_scale),
             panel_scale_y: animated_value(initial_scale),
             panel_offset_y: animated_value(0.0),
-            trigger_label_opacity: animated_value(initial_label),
+            trigger_opacity: animated_value(initial_trigger_vis),
+            trigger_label_opacity: animated_value(initial_trigger_vis),
         }
     }
 
@@ -227,6 +229,11 @@ impl GlassPopupController {
         self.panel_offset_y
     }
 
+    /// Returns the animated opacity of the entire trigger shell (fades to `0` while open in `Morph` / `Grow`).
+    pub fn trigger_opacity(&self) -> AnimatedValue {
+        self.trigger_opacity
+    }
+
     /// Returns the animated opacity of the trigger's inner label.
     pub fn trigger_label_opacity(&self) -> AnimatedValue {
         self.trigger_label_opacity
@@ -279,23 +286,13 @@ impl GlassPopupController {
             animate_spring(&self.panel_scale_y, 0.88, GOOEY_CLOSE);
             animate_spring(&self.panel_offset_y, -6.0, GOOEY_CLOSE);
         }
+        animate_timing(&self.trigger_opacity, 1.0, 120.0, Easing::EaseOut);
         animate_timing(&self.trigger_label_opacity, 1.0, 120.0, Easing::EaseOut);
     }
 
     fn drive_morph(&self, open: bool) {
-        let blob = if open {
-            BlobTarget {
-                x: 0.0,
-                y: 0.0,
-                hx: GOOEY_BLOB_HX_DU,
-                hy: GOOEY_BLOB_HY_DU,
-                r: GOOEY_BLOB_R_DU,
-                k: 0.05,
-            }
-        } else {
-            BlobTarget::default()
-        };
-        self.trigger_ctrl.set_blob(blob, MORPH_OPEN.to_spring());
+        self.trigger_ctrl
+            .set_blob(BlobTarget::default(), MORPH_OPEN.to_spring());
         if open {
             self.panel_opacity.set(0.0);
             self.panel_scale_x.set(0.86);
@@ -305,12 +302,14 @@ impl GlassPopupController {
             animate_spring(&self.panel_scale_x, 1.0, MORPH_CROSS);
             animate_spring(&self.panel_scale_y, 1.0, MORPH_OPEN);
             animate_spring(&self.panel_offset_y, 0.0, PRESS);
+            animate_timing(&self.trigger_opacity, 0.0, 110.0, Easing::EaseOut);
             animate_timing(&self.trigger_label_opacity, 0.0, 110.0, Easing::EaseOut);
         } else {
             animate_timing(&self.panel_opacity, 0.0, 140.0, Easing::EaseIn);
             animate_spring(&self.panel_scale_x, 0.90, MORPH_OPEN);
             animate_spring(&self.panel_scale_y, 0.86, MORPH_OPEN);
             animate_spring(&self.panel_offset_y, 4.0, MORPH_OPEN);
+            animate_timing(&self.trigger_opacity, 1.0, 220.0, Easing::EaseOut);
             animate_timing(&self.trigger_label_opacity, 1.0, 220.0, Easing::EaseOut);
         }
     }
@@ -325,12 +324,14 @@ impl GlassPopupController {
             animate_spring(&self.panel_scale_x, 1.0, MORPH_CROSS);
             animate_spring(&self.panel_scale_y, 1.0, MORPH_OPEN);
             animate_spring(&self.panel_offset_y, 0.0, MORPH_CROSS);
+            animate_timing(&self.trigger_opacity, 0.0, 90.0, Easing::EaseOut);
             animate_timing(&self.trigger_label_opacity, 0.0, 90.0, Easing::EaseOut);
         } else {
             animate_timing(&self.panel_opacity, 0.0, 120.0, Easing::EaseIn);
             animate_spring(&self.panel_scale_x, 0.88, GOOEY_CLOSE);
             animate_spring(&self.panel_scale_y, 0.86, GOOEY_CLOSE);
             animate_spring(&self.panel_offset_y, -4.0, GOOEY_CLOSE);
+            animate_timing(&self.trigger_opacity, 1.0, 180.0, Easing::EaseOut);
             animate_timing(&self.trigger_label_opacity, 1.0, 180.0, Easing::EaseOut);
         }
     }
@@ -391,7 +392,9 @@ pub fn glass_popup_trigger_shell(
         ready,
     );
     let disabled = config.disabled;
+    let trigger_opacity = ctrl.trigger_opacity();
     let label_opacity = ctrl.trigger_label_opacity();
+    let fades_shell = !matches!(ctrl.mode(), PopupMode::Gooey);
 
     let mut shell = view()
         .relative()
@@ -403,6 +406,7 @@ pub fn glass_popup_trigger_shell(
         .cursor_pointer()
         .role(AccessibilityRole::Button)
         .border_1()
+        .when(fades_shell, |v| v.bind_opacity(&trigger_opacity))
         .style_with(move |s| {
             let base = if ready.get() {
                 s.border_color(rgba(0x0000_0000)).bg(rgba(0x0000_0000))
@@ -505,7 +509,6 @@ pub fn glass_popup_surface(
         .rounded(px(radius))
         .p(px(padding))
         .border_1()
-        .shadow_xl()
         .bind_opacity(&opacity)
         .bind_transform(TransformKind::ScaleX, &scale_x)
         .bind_transform(TransformKind::ScaleY, &scale_y)
@@ -516,6 +519,7 @@ pub fn glass_popup_surface(
             } else {
                 s.border_color(tokens::border_strong())
                     .bg(tokens::surface().opacity(0.92))
+                    .shadow_xl()
             }
         })
         .on_layout(move |bounds: &Bounds<Points>| ctrl.sync_panel_layout(bounds))

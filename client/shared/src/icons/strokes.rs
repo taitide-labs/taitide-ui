@@ -93,7 +93,9 @@ pub enum IconName {
 
 fn inner_paths(name: IconName) -> &'static str {
     match name {
-        IconName::Play => r#"<polygon points="6 4 20 12 6 20 6 4" fill="currentColor"/>"#,
+        IconName::Play => {
+            r#"<polygon points="6 4 20 12 6 20 6 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>"#
+        }
         IconName::Pause => {
             r#"<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/>"#
         }
