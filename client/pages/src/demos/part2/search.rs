@@ -83,16 +83,17 @@ fn SearchDemo() -> impl IntoElement {
         .w_full()
         .min_h(px(300.0))
         .pt(px(40.0))
+        .px(px(20.0))
         .items_center()
         .justify_start()
         .child(stage_grid(13, 7, 40.0, -86.0))
         .child(
-            view().w_full().max_w(px(300.0)).child(
+            view().w_full().max_w(px(276.0)).child(
                 glass_search(demo_layers())
                     .label("Search")
                     .placeholder(placeholder)
                     .limit(3)
-                    .max_w(px(300.0))
+                    .max_w(px(276.0))
                     .on_action(move |action| {
                         opened.set(Some(action.item_label.to_string()));
                     }),
