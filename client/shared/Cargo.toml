@@ -1,0 +1,20 @@
+[package]
+name = "taitide-shared"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+nsh-base.workspace = true
+nsh-core.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+nsh-engine.workspace = true
+nsh-testing.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,138 @@
+---
+source: client/shared/tests/golden_contracts/cases.rs
+expression: report
+---
+=== liquid_glass.wgsl ===
+animated: false
+inputs: [Backdrop]
+uniform_size: 448 bytes
+fields:
+  - cx                 offset=0    type=f32
+  - cy                 offset=4    type=f32
+  - hx                 offset=8    type=f32
+  - hy                 offset=12   type=f32
+  - stretch_x          offset=16   type=f32
+  - stretch_y          offset=20   type=f32
+  - body_x             offset=24   type=f32
+  - unit               offset=28   type=f32
+  - drop_x             offset=32   type=f32
+  - drop_r             offset=36   type=f32
+  - drop_k             offset=40   type=f32
+  - drop_count         offset=44   type=f32
+  - blob_x             offset=48   type=f32
+  - blob_y             offset=52   type=f32
+  - blob_hx            offset=56   type=f32
+  - blob_hy            offset=60   type=f32
+  - blob_r             offset=64   type=f32
+  - blob_k             offset=68   type=f32
+  - blob_neck_x        offset=72   type=f32
+  - blob_neck_w        offset=76   type=f32
+  - glow_x             offset=80   type=f32
+  - glow_y             offset=84   type=f32
+  - glow_r             offset=88   type=f32
+  - glow_amount        offset=92   type=f32
+  - light_x            offset=96   type=f32
+  - light_y            offset=100  type=f32
+  - light_r            offset=104  type=f32
+  - light_amount       offset=108  type=f32
+  - light_dir_x        offset=112  type=f32
+  - light_dir_y        offset=116  type=f32
+  - light_mix          offset=120  type=f32
+  - frost              offset=124  type=f32
+  - corners            offset=128  type=vec4f
+  - optics0            offset=144  type=vec4f
+  - optics1            offset=160  type=vec4f
+  - optics2            offset=176  type=vec4f
+  - lighting0          offset=192  type=vec4f
+  - lighting1          offset=208  type=vec4f
+  - shadow0            offset=224  type=vec4f
+  - mirror0            offset=240  type=vec4f
+  - mirror1            offset=256  type=vec4f
+  - halo0              offset=272  type=vec4f
+  - room0              offset=288  type=vec4f
+  - surface_rgb        offset=304  type=vec4f
+  - tint_rgb           offset=320  type=vec4f
+  - border_rgb         offset=336  type=vec4f
+  - outline_rgba       offset=352  type=vec4f
+  - outline_width      offset=368  type=f32
+  - _pad0              offset=372  type=f32
+  - _pad1              offset=376  type=f32
+  - _pad2              offset=380  type=f32
+  - drops              offset=384  type=array<vec4f, 4>
+=== control_lens.wgsl ===
+animated: false
+inputs: [Backdrop]
+uniform_size: 192 bytes
+fields:
+  - cx                 offset=0    type=f32
+  - cy                 offset=4    type=f32
+  - hx                 offset=8    type=f32
+  - hy                 offset=12   type=f32
+  - stretch_x          offset=16   type=f32
+  - stretch_y          offset=20   type=f32
+  - shift_x            offset=24   type=f32
+  - press              offset=28   type=f32
+  - light_x            offset=32   type=f32
+  - light_y            offset=36   type=f32
+  - light_r            offset=40   type=f32
+  - light_amount       offset=44   type=f32
+  - light_dir_x        offset=48   type=f32
+  - light_dir_y        offset=52   type=f32
+  - light_mix          offset=56   type=f32
+  - lens_on            offset=60   type=f32
+  - geom               offset=64   type=vec4f
+  - optics             offset=80   type=vec4f
+  - blur_frost         offset=96   type=vec4f
+  - shading            offset=112  type=vec4f
+  - shadow_geom        offset=128  type=vec4f
+  - surface_rgb        offset=144  type=vec4f
+  - frost_center_rgb   offset=160  type=vec4f
+  - frost_edge_rgb     offset=176  type=vec4f
+=== theme_band_sweep.wgsl ===
+animated: false
+inputs: [From, To]
+uniform_size: 96 bytes
+fields:
+  - origin             offset=0    type=vec2f
+  - duration_s         offset=8    type=f32
+  - gather_s           offset=12   type=f32
+  - hue_seed           offset=16   type=f32
+  - dusk               offset=20   type=f32
+  - tight              offset=24   type=f32
+  - curve              offset=28   type=f32
+  - pal_a              offset=32   type=vec4f
+  - pal_b              offset=48   type=vec4f
+  - pal_c              offset=64   type=vec4f
+  - pal_d              offset=80   type=vec4f
+=== distortion_wave_sweep.wgsl ===
+animated: false
+inputs: [From, To]
+uniform_size: 272 bytes
+fields:
+  - source_rect        offset=0    type=vec4f
+  - config0            offset=16   type=vec4f
+  - timing0            offset=32   type=vec4f
+  - lens0              offset=48   type=vec4f
+  - blur0              offset=64   type=vec4f
+  - band0              offset=80   type=vec4f
+  - rim0               offset=96   type=vec4f
+  - meta0              offset=112  type=vec4f
+  - palette            offset=128  type=array<vec4f, 7>
+  - ahead_lab          offset=240  type=vec4f
+  - behind_lab         offset=256  type=vec4f
+=== gather_ripple.wgsl ===
+animated: false
+inputs: [From, To]
+uniform_size: 48 bytes
+fields:
+  - origin             offset=0    type=vec2f
+  - duration_s         offset=8    type=f32
+  - span               offset=12   type=f32
+  - gather_in_s        offset=16   type=f32
+  - release_s          offset=20   type=f32
+  - run_s              offset=24   type=f32
+  - haze_px            offset=28   type=f32
+  - crest_px           offset=32   type=f32
+  - trough_px          offset=36   type=f32
+  - wake_px            offset=40   type=f32
+  - split_px           offset=44   type=f32

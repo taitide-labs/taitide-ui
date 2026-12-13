@@ -9,6 +9,8 @@ publish = false
 [dependencies]
 nsh-base.workspace = true
 nsh-core.workspace = true
+taitide-pages.workspace = true
+taitide-shared.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos.workspace = true
@@ -17,6 +19,7 @@ nsh-platform-macos.workspace = true
 nsh-platform-windows.workspace = true
 
 [dev-dependencies]
+insta.workspace = true
 nsh-engine.workspace = true
 nsh-testing.workspace = true
 

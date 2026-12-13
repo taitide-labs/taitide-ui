@@ -1,0 +1,18 @@
+id: no-screen-transition
+language: rust
+severity: error
+files:
+  - "client/**/*.rs"
+message: "禁止调用 screen_transition(...)：NSH 0.9.0 macOS 会跳过 ShaderRole::ScreenTransition 的 sync_size 导致全屏黑屏，请改用 shader_transition(...) 包裹根内容"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    any:
+      - kind: identifier
+        regex: "^screen_transition$"
+      - kind: scoped_identifier
+        has:
+          field: name
+          kind: identifier
+          regex: "^screen_transition$"

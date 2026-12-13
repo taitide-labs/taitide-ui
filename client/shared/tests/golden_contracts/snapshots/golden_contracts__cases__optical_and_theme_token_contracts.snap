@@ -1,0 +1,22 @@
+---
+source: client/shared/tests/golden_contracts/cases.rs
+expression: report
+---
+=== theme: light ===
+background:         [0.9843, 0.9843, 0.9882] (L_rel=0.9653, L_oklab=0.9884)
+surface:            [1.0000, 1.0000, 1.0000] (L_rel=1.0000, L_oklab=1.0000)
+stage:              [0.9255, 0.9255, 0.9333] (L_rel=0.8400, L_oklab=0.9437)
+foreground:         [0.0431, 0.0431, 0.0471] (L_rel=0.0034, L_oklab=0.1500)
+control_surface:    [0.8706, 0.8745, 0.8863] (L_rel=0.7380, L_oklab=0.9037)
+control_frost_ctr:  [0.9765, 0.9804, 0.9882] (L_rel=0.9554, L_oklab=0.9849)
+control_frost_edge: [0.8863, 0.8941, 0.9137] (L_rel=0.7754, L_oklab=0.9188)
+contrast_delta_rel: fg_vs_bg=0.9619, fg_vs_surface=0.9966, fg_vs_stage=0.8366
+=== theme: dark ===
+background:         [0.0314, 0.0353, 0.0392] (L_rel=0.0027, L_oklab=0.1390)
+surface:            [0.0510, 0.0549, 0.0627] (L_rel=0.0044, L_oklab=0.1635)
+stage:              [0.0706, 0.0745, 0.0824] (L_rel=0.0065, L_oklab=0.1865)
+foreground:         [0.9569, 0.9569, 0.9608] (L_rel=0.9053, L_oklab=0.9674)
+control_surface:    [0.0902, 0.0941, 0.1098] (L_rel=0.0092, L_oklab=0.2097)
+control_frost_ctr:  [1.0000, 1.0000, 1.0000] (L_rel=1.0000, L_oklab=1.0000)
+control_frost_edge: [0.9098, 0.9176, 0.9373] (L_rel=0.8223, L_oklab=0.9370)
+contrast_delta_rel: fg_vs_bg=0.9026, fg_vs_surface=0.9009, fg_vs_stage=0.8988

@@ -1,0 +1,51 @@
+---
+source: client/app/tests/ui_invariants/cases.rs
+expression: report
+---
+=== document_outline ===
+  [true] Introduction
+  [true] Glass components for React. Copy a file, get exactly what the demo shows.
+  [true] How it works
+  [true] Browser support
+  [true] The one rule
+  [true] On this page
+  [true] What's new
+  [true] Sponsors
+  [true] Individual sponsors
+=== frameworks (5) ===
+  - React (ready=true, shown=true)
+  - Vue (ready=false, shown=true)
+  - Svelte (ready=false, shown=true)
+  - Solid (ready=false, shown=true)
+  - Angular (ready=false, shown=true)
+=== get_started (4) ===
+  - introduction [Introduction] (shown=true)
+  - installation [Installation] (shown=true)
+  - layout [Building a screen] (shown=true)
+  - ai [For AI agents] (shown=true)
+=== toc (3) ===
+  - #how-it-works (How it works, shown=true)
+  - #browser-support (Browser support, shown=true)
+  - #the-one-rule (The one rule, shown=true)
+=== catalog_21_tiles (21) ===
+  #00 button            | Button           | badge=Updated | title=true | sig=true | footer=true
+  #01 action-button     | Action Button    | badge=None    | title=true | sig=true | footer=true
+  #02 tabs              | Tabs             | badge=Updated | title=true | sig=true | footer=true
+  #03 badge             | Badge            | badge=None    | title=true | sig=true | footer=true
+  #04 slide-to-confirm  | Slide to Confirm | badge=Updated | title=true | sig=true | footer=true
+  #05 card              | Card             | badge=None    | title=true | sig=true | footer=true
+  #06 slider            | Slider           | badge=Updated | title=true | sig=true | footer=true
+  #07 switch            | Switch           | badge=None    | title=true | sig=true | footer=true
+  #08 checkbox          | Checkbox         | badge=Updated | title=true | sig=true | footer=true
+  #09 select            | Select           | badge=None    | title=true | sig=true | footer=true
+  #10 button-group      | Button Group     | badge=Updated | title=true | sig=true | footer=true
+  #11 dropdown-menu     | Dropdown Menu    | badge=None    | title=true | sig=true | footer=true
+  #12 popover           | Popover          | badge=None    | title=true | sig=true | footer=true
+  #13 menu              | Menu             | badge=Updated | title=true | sig=true | footer=true
+  #14 search            | Search           | badge=None    | title=true | sig=true | footer=true
+  #15 input             | Input            | badge=Updated | title=true | sig=true | footer=true
+  #16 dialog            | Dialog           | badge=None    | title=true | sig=true | footer=true
+  #17 accordion         | Accordion        | badge=None    | title=true | sig=true | footer=true
+  #18 toast             | Toast            | badge=None    | title=true | sig=true | footer=true
+  #19 date-reel         | Date Reel        | badge=New     | title=true | sig=true | footer=true
+  #20 sweep             | Sweep            | badge=Updated | title=true | sig=true | footer=true
