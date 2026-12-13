@@ -8,6 +8,9 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::icons::{IconName, icon};
+use crate::kernel::accordion::{
+    AccordionEvent, AccordionKernel, AccordionRules, find_neighbor_key, toggle_open_keys,
+};
 use crate::motion::{GlassTempo, animate_timing, glass_tempo};
 use crate::tokens::{background_rgb, foreground, muted_foreground, surface_rgb, text_body};
 use crate::ui::glass_layer::{
@@ -222,6 +225,7 @@ fn render_accordion(cfg: GlassAccordion) -> AnyElement {
 
     let disabled_set = cfg.disabled.clone();
     let collapsible = cfg.collapsible;
+    let multiple = cfg.multiple;
     let on_change = cfg.on_change;
     let items: Rc<Vec<GlassAccordionEntry>> = Rc::new(cfg.items);
     let set_open: ChangeCallback = Rc::new(move |next: Vec<SharedString>| {
@@ -243,7 +247,22 @@ fn render_accordion(cfg: GlassAccordion) -> AnyElement {
         }
     });
 
-    setup_escape_handler(focused_inside, open_values, Rc::clone(&set_open));
+    let toggle_item: Rc<dyn Fn(&str)> = {
+        let set_open = Rc::clone(&set_open);
+        let disabled_toggle = cfg.disabled.clone();
+        Rc::new(move |target: &str| {
+            if untracked(|| disabled_toggle.get()) {
+                return;
+            }
+            let current = open_values.get_untracked();
+            let next = apply_accordion_toggle(&current, target, multiple, collapsible);
+            if next != current {
+                set_open(next);
+            }
+        })
+    };
+
+    setup_escape_handler(open_values, collapsible, Rc::clone(&set_open));
 
     let items_list = render_items(ItemsRenderCtx {
         items: Rc::clone(&items),
@@ -251,9 +270,10 @@ fn render_accordion(cfg: GlassAccordion) -> AnyElement {
         variant: cfg.variant,
         quick,
         stack_ref,
-        multiple: cfg.multiple,
+        multiple,
         disabled: cfg.disabled,
         set_open: Rc::clone(&set_open),
+        toggle_item,
     });
 
     if cfg.variant == GlassAccordionVariant::Tiles {
@@ -277,12 +297,13 @@ fn render_accordion(cfg: GlassAccordion) -> AnyElement {
 }
 
 fn setup_escape_handler(
-    focused_inside: Signal<bool>,
     open_values: Memo<Vec<SharedString>>,
+    collapsible: bool,
     set_open: ChangeCallback,
 ) {
     effect(move || {
-        if !focused_inside.get() {
+        let has_open = !open_values.with(Vec::is_empty);
+        if !has_open || !collapsible {
             return;
         }
         let set_open = Rc::clone(&set_open);
@@ -291,12 +312,26 @@ fn setup_escape_handler(
             KeyOptions {
                 when: When::Always,
                 repeat: false,
-                for_focus: true,
+                for_focus: false,
                 ..Default::default()
             },
             move |_| {
-                if !open_values.with_untracked(Vec::is_empty) {
-                    set_open(Vec::new());
+                let current: Vec<String> = open_values
+                    .get_untracked()
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect();
+                let res = AccordionKernel::transition(
+                    &current,
+                    AccordionEvent::CollapseAll,
+                    AccordionRules {
+                        multiple: true,
+                        collapsible,
+                        disabled: false,
+                    },
+                );
+                if res.changed {
+                    set_open(res.open.into_iter().map(SharedString::from).collect());
                 }
             },
         );
@@ -525,6 +560,7 @@ struct ItemsRenderCtx {
     multiple: bool,
     disabled: Reactive<bool>,
     set_open: ChangeCallback,
+    toggle_item: Rc<dyn Fn(&str)>,
 }
 
 fn render_items(ctx: ItemsRenderCtx) -> AnyElement {
@@ -537,6 +573,7 @@ fn render_items(ctx: ItemsRenderCtx) -> AnyElement {
         multiple,
         disabled,
         set_open,
+        toggle_item,
     } = ctx;
     let gap = match variant {
         GlassAccordionVariant::Pills => px(12.0),
@@ -562,7 +599,7 @@ fn render_items(ctx: ItemsRenderCtx) -> AnyElement {
                         let entry = entry_sig.get_untracked();
                         match variant {
                             GlassAccordionVariant::Pills => {
-                                render_pill_item(entry, open_values, quick)
+                                render_pill_item(entry, open_values, quick, Rc::clone(&toggle_item))
                             }
                             GlassAccordionVariant::Tiles => {
                                 render_tile_item(entry, open_values, quick)
@@ -578,13 +615,17 @@ fn render_pill_item(
     entry: GlassAccordionEntry,
     open_values: Memo<Vec<SharedString>>,
     quick: bool,
+    toggle_item: Rc<dyn Fn(&str)>,
 ) -> AnyElement {
     let val = entry.value.clone();
+    let toggle_val = entry.value.clone();
     let is_open = computed(move || open_values.with(|list| list.contains(&val)));
     let shader_ready = signal(false);
     let ctrl = GlassLayerController::new(140.0, PILL_HEIGHT_PT, PAD_PT, PILL_OPTICS.frost_cover);
 
     let trigger_title = entry.title.clone();
+    let card_title = entry.title.clone();
+    let item_disabled = entry.disabled;
     let spring = if quick {
         Spring::from_stiffness(545.0).damping_ratio(0.95)
     } else {
@@ -593,7 +634,7 @@ fn render_pill_item(
 
     accordion_item()
         .value(entry.value)
-        .disabled(entry.disabled)
+        .disabled(item_disabled)
         .relative()
         .rounded(px(28.0))
         .style_with(move |s| {
@@ -664,16 +705,50 @@ fn render_pill_item(
                         .p(px(28.0))
                         .flex_col()
                         .gap_3()
-                        .child(
-                            text(entry.title)
-                                .map(text_body)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(foreground),
-                        )
+                        .child(render_expanded_pill_header(
+                            card_title,
+                            toggle_val,
+                            item_disabled,
+                            is_open,
+                            toggle_item,
+                        ))
                         .child(text(entry.body).map(text_body).text_color(foreground)),
                 ),
         )
         .into_element()
+}
+
+fn render_expanded_pill_header(
+    card_title: SharedString,
+    toggle_val: SharedString,
+    item_disabled: bool,
+    is_open: Memo<bool>,
+    toggle_item: Rc<dyn Fn(&str)>,
+) -> View {
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .cursor(Cursor::Pointer)
+        .role(AccessibilityRole::Button)
+        .label(card_title.clone())
+        .disabled(item_disabled)
+        .accessibility_state(move || AccessibilityState {
+            expanded: Some(is_open.get()),
+            disabled: item_disabled,
+            ..AccessibilityState::default()
+        })
+        .on_press(move || {
+            if !item_disabled {
+                toggle_item(toggle_val.as_ref());
+            }
+        })
+        .child(
+            text(card_title)
+                .map(text_body)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(foreground),
+        )
 }
 
 fn render_tile_item(
@@ -781,24 +856,11 @@ pub fn apply_accordion_toggle(
     multiple: bool,
     collapsible: bool,
 ) -> Vec<SharedString> {
-    let is_open = current.iter().any(|item| item.as_ref() == target);
-    let next: Vec<SharedString> = if is_open {
-        current
-            .iter()
-            .filter(|item| item.as_ref() != target)
-            .cloned()
-            .collect()
-    } else if multiple {
-        let mut list = current.to_vec();
-        list.push(SharedString::from(target.to_owned()));
-        list
-    } else {
-        vec![SharedString::from(target.to_owned())]
-    };
-    if !collapsible && next.is_empty() {
-        return current.to_vec();
-    }
-    next
+    let cur: Vec<String> = current.iter().map(|s| s.to_string()).collect();
+    toggle_open_keys(&cur, target, multiple, collapsible)
+        .into_iter()
+        .map(SharedString::from)
+        .collect()
 }
 
 fn neighbor_item(
@@ -806,21 +868,12 @@ fn neighbor_item(
     open_values: Memo<Vec<SharedString>>,
     offset: isize,
 ) -> Option<SharedString> {
-    let open_idx = open_values.with(|open| {
-        entries
-            .iter()
-            .position(|entry| open.iter().any(|v| v == &entry.value))
-    })?;
-    let mut cursor = open_idx as isize + offset;
-    while cursor >= 0 && (cursor as usize) < entries.len() {
-        if let Some(entry) = entries.get(cursor as usize)
-            && !entry.disabled
-        {
-            return Some(entry.value.clone());
-        }
-        cursor += offset;
-    }
-    None
+    let items: Vec<(String, bool)> = entries
+        .iter()
+        .map(|entry| (entry.value.to_string(), entry.disabled))
+        .collect();
+    let open: Vec<String> = open_values.with(|list| list.iter().map(|v| v.to_string()).collect());
+    find_neighbor_key(&items, &open, offset).map(SharedString::from)
 }
 
 fn fallback_bg() -> AdaptiveColor {

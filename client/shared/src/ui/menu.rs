@@ -2,7 +2,10 @@
 
 use std::rc::Rc;
 
-use nsh_base::{MenuEvent, MenuPresentation, menu, menu_item, menu_separator, submenu};
+use nsh_base::{
+    MenuEvent, MenuPresentation, OpenChangeReason, SubmenuEvent, menu, menu_item, menu_separator,
+    submenu,
+};
 use nsh_core::prelude::*;
 
 use crate::icons::{IconName, icon};
@@ -20,7 +23,7 @@ mod tests;
 const TRIGGER_HEIGHT_PT: f32 = 48.0;
 const MENU_MIN_WIDTH_PT: f32 = 200.0;
 const SUBMENU_MIN_WIDTH_PT: f32 = 176.0;
-const PANEL_PAD_PT: f32 = 36.0;
+const PANEL_PAD_PT: f32 = 28.0;
 
 type ActionCallback = Rc<dyn Fn()>;
 type CheckedCallback = Rc<dyn Fn(bool)>;
@@ -484,7 +487,11 @@ fn render_checkbox_item(item: GlassMenuCheckboxItem, ctrl: GlassPopupController)
         .into_element()
 }
 
-fn render_submenu_entry(sub: GlassMenuSubmenu, ctrl: GlassPopupController) -> AnyElement {
+fn render_submenu_entry(
+    sub: GlassMenuSubmenu,
+    ctrl: GlassPopupController,
+    close_root: Rc<dyn Fn()>,
+) -> AnyElement {
     let disabled = sub.disabled;
     let label = sub.label;
     let mut trigger_row = view()
@@ -534,13 +541,20 @@ fn render_submenu_entry(sub: GlassMenuSubmenu, ctrl: GlassPopupController) -> An
         );
 
     let items = Rc::new(sub.items);
+    let close_for_cancel = Rc::clone(&close_root);
+    let close_for_child = close_root;
     submenu()
         .disabled(disabled)
-        .offset(px(10.0))
+        .offset(px(10.0 - PANEL_PAD_PT))
+        .on_open_change(move |ev: &SubmenuEvent| {
+            if let SubmenuEvent::OpenChange(false, OpenChangeReason::Cancel) = ev {
+                close_for_cancel();
+            }
+        })
         .trigger(trigger_row)
         .back(back_row)
         .child(dynamic(move || {
-            render_entries_surface(&items, ctrl, SUBMENU_MIN_WIDTH_PT)
+            render_entries_surface(&items, ctrl, SUBMENU_MIN_WIDTH_PT, &close_for_child)
         }))
         .into_element()
 }
@@ -549,6 +563,7 @@ fn render_entries_surface(
     entries: &[GlassMenuEntry],
     ctrl: GlassPopupController,
     min_width: f32,
+    close_root: &Rc<dyn Fn()>,
 ) -> AnyElement {
     let sub_ctrl = GlassLayerController::new(
         min_width,
@@ -608,11 +623,17 @@ fn render_entries_surface(
                 .my(px(4.0))
                 .bg(tokens::border)
                 .into_element(),
-            GlassMenuEntry::Submenu(sub) => render_submenu_entry(sub.clone(), ctrl),
+            GlassMenuEntry::Submenu(sub) => {
+                render_submenu_entry(sub.clone(), ctrl, Rc::clone(close_root))
+            }
         };
         list = list.child(el);
     }
-    list.into_element()
+    view()
+        .p(px(PANEL_PAD_PT))
+        .pointer_events(PointerEvents::BoxNone)
+        .child(list)
+        .into_element()
 }
 
 fn build_trigger(
@@ -669,25 +690,34 @@ impl IntoElement for GlassMenu {
         let initial_open = self
             .open
             .map_or(self.default_open, |sig| sig.get_untracked());
+        let open_sig = self.open.unwrap_or_else(|| signal(initial_open));
         let ctrl = GlassPopupController::new(PopupMode::Grow, initial_open);
-        let controlled = self.open;
         let on_open_change = self.on_open_change;
+        let on_open_for_cancel = on_open_change.as_ref().map(Rc::clone);
         let entries = Rc::new(self.entries);
         let min_width = self.min_width;
         let trigger_el = build_trigger(self.trigger, ctrl, self.test_id);
+        let close_root: Rc<dyn Fn()> = Rc::new(move || {
+            if open_sig.get_untracked() {
+                open_sig.set(false);
+                ctrl.set_open(false);
+                if let Some(cb) = &on_open_for_cancel {
+                    cb(false);
+                }
+            }
+        });
 
-        let mut root = menu()
+        menu()
             .presentation(self.presentation)
             .placement(self.placement)
             .align(self.align)
-            .offset(self.offset)
+            .offset(px(self.offset.0 - PANEL_PAD_PT))
             .margin(px(8.0))
+            .open(move || Some(open_sig.get()))
             .popup_style(|s| s.bg(transparent_black()))
             .on_open_change(move |event: &MenuEvent| {
                 if let MenuEvent::OpenChange(next, _reason) = event {
-                    if let Some(ext) = controlled {
-                        ext.set(*next);
-                    }
+                    open_sig.set(*next);
                     ctrl.set_open(*next);
                     if let Some(cb) = &on_open_change {
                         cb(*next);
@@ -696,14 +726,8 @@ impl IntoElement for GlassMenu {
             })
             .trigger(trigger_el)
             .child(dynamic(move || {
-                render_entries_surface(&entries, ctrl, min_width)
-            }));
-
-        if let Some(ext) = controlled {
-            root = root.open(move || Some(ext.get()));
-        } else {
-            root = root.default_open(self.default_open);
-        }
-        root.into_element()
+                render_entries_surface(&entries, ctrl, min_width, &close_root)
+            }))
+            .into_element()
     }
 }

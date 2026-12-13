@@ -81,6 +81,89 @@ impl DialogAction {
 
 type ReactiveLabel = Rc<dyn Fn() -> SharedString>;
 type DialogBodyBuilder = Rc<dyn Fn(Rc<dyn Fn()>) -> AnyElement>;
+type DialogPortalBuilder = Rc<dyn Fn() -> AnyElement>;
+
+#[derive(Clone)]
+struct DialogPortalEntry {
+    id: u64,
+    open: Signal<bool>,
+    render: DialogPortalBuilder,
+}
+
+/// Top-level modal portal host so [`GlassDialog`] mounts at the page root unclipped by ancestor tiles.
+#[derive(Clone, Copy)]
+pub struct GlassDialogHost {
+    entries: Stored<Vec<DialogPortalEntry>>,
+    next_id: Stored<u64>,
+    revision: Signal<u64>,
+}
+
+impl GlassDialogHost {
+    /// Creates an empty top-level modal host bound to the current reactive owner.
+    pub fn new() -> Self {
+        Self {
+            entries: stored(Vec::new()),
+            next_id: stored(1),
+            revision: signal(0),
+        }
+    }
+
+    fn register(&self, open: Signal<bool>, render: DialogPortalBuilder) -> u64 {
+        let id = self.next_id.with(|n| {
+            let cur = *n;
+            *n = cur.wrapping_add(1);
+            cur
+        });
+        self.entries.with(|list| {
+            list.push(DialogPortalEntry { id, open, render });
+        });
+        self.revision.update(|r| *r = r.wrapping_add(1));
+        id
+    }
+
+    fn unregister(&self, id: u64) {
+        self.entries.with(|list| {
+            list.retain(|entry| entry.id != id);
+        });
+        self.revision.update(|r| *r = r.wrapping_add(1));
+    }
+}
+
+impl Default for GlassDialogHost {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Renders all open [`GlassDialog`] portals registered with `host` at the root layer.
+pub fn glass_dialog_outlet(host: GlassDialogHost) -> AnyElement {
+    let ids = computed(move || {
+        let _ = host.revision.get();
+        host.entries.with(|list| {
+            list.iter()
+                .filter(|entry| entry.open.get())
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>()
+        })
+    });
+    each(
+        move || ids.get(),
+        |id: &u64| *id,
+        move |id_sig, _| {
+            let id = id_sig.get_untracked();
+            let builder = host.entries.with(|list| {
+                list.iter()
+                    .find(|entry| entry.id == id)
+                    .map(|entry| Rc::clone(&entry.render))
+            });
+            match builder {
+                Some(render) => render(),
+                None => view().into_element(),
+            }
+        },
+    )
+    .into_element()
+}
 
 enum DialogTrigger {
     None,
@@ -643,15 +726,25 @@ impl IntoElement for GlassDialog {
             actions: Rc::new(self.actions),
         });
 
-        let modal_slot = when(
-            move || open.get(),
-            move || render_modal_pane(&spec, &close_fn),
-        );
-
         let mut host = view();
         if let Some(tr) = trigger_el {
             host = host.child(tr);
         }
-        host.child(modal_slot).into_element()
+        if let Some(portal) = use_context::<GlassDialogHost>() {
+            let spec_portal = Rc::clone(&spec);
+            let close_portal = Rc::clone(&close_fn);
+            let entry_id = portal.register(
+                open,
+                Rc::new(move || render_modal_pane(&spec_portal, &close_portal)),
+            );
+            cleanup(move || portal.unregister(entry_id));
+            host.into_element()
+        } else {
+            let modal_slot = when(
+                move || open.get(),
+                move || render_modal_pane(&spec, &close_fn),
+            );
+            host.child(modal_slot).into_element()
+        }
     }
 }

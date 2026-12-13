@@ -7,17 +7,21 @@ use nsh_base::{SliderValue, slider};
 use nsh_core::{TouchEvent, TouchPhase, prelude::*, time::Instant};
 
 use crate::icons::{IconName, icon};
+use crate::kernel::slider::{
+    SLIDER_LENS_HALF, SLIDER_REST_HALF, slider_center_x_du, thumb_left_pt,
+};
 use crate::motion::{DRAG, PRESS, animate_spring};
 use crate::tokens::{brand, foreground, muted_foreground, text_ui};
 use crate::ui::control_lens::{ControlLensController, ControlLensOptics, control_lens_underlay};
+
+pub use crate::kernel::slider::{quantize_slider_value, slider_fraction};
 
 #[cfg(test)]
 mod tests;
 
 const TRACK_DU: f32 = 32.0;
-const REST_HALF: (f32, f32) = (66.0, 34.0);
-const LENS_HALF: (f32, f32) = (122.5, 60.0);
-const PRESS_LEAD_DU: f32 = 22.0;
+const REST_HALF: (f32, f32) = SLIDER_REST_HALF;
+const LENS_HALF: (f32, f32) = SLIDER_LENS_HALF;
 const PAD_PT: f32 = 36.0;
 
 /// Track thickness presets matching `RangeSlider.tsx` (`sm | md | lg | xl`).
@@ -384,6 +388,9 @@ fn build_base_slider(cfg: &GlassSlider, state: &SliderState, layout: SliderLayou
     let is_controlled = cfg.value.is_some();
     let shader_ready = state.shader_ready;
     let pressed = state.pressed;
+    let track_w = state.track_w;
+    let min = cfg.min;
+    let max = cfg.max;
     let ctrl = state.ctrl;
     let color_rx = cfg.color.clone();
     let on_change = cfg.on_change.clone();
@@ -416,16 +423,25 @@ fn build_base_slider(cfg: &GlassSlider, state: &SliderState, layout: SliderLayou
                 .bg(move || color_rx.as_ref().map(Reactive::get).unwrap_or_else(brand))
         })
         .thumb_style(move |s| {
-            s.w(px(thumb_w))
+            let frac = slider_fraction(current.get(), min, max);
+            let left_pt = thumb_left_pt(frac, track_w.get(), thumb_w);
+            let top_pt = (track_h - thumb_h) * 0.5;
+            let positioned = s
+                .w(px(thumb_w))
                 .h(px(thumb_h))
-                .rounded_full()
-                .style_with(move |s| {
-                    if shader_ready.get() {
-                        s.bg(transparent_black())
-                    } else {
-                        s.bg(white()).border_1().border_color(rgba(0x0000001f))
-                    }
-                })
+                .left(px(left_pt))
+                .top(px(top_pt))
+                .translate_x(px(0.0))
+                .translate_y(px(0.0))
+                .rounded_full();
+            if shader_ready.get() {
+                positioned.bg(transparent_black())
+            } else {
+                positioned
+                    .bg(white())
+                    .border_1()
+                    .border_color(rgba(0x0000001f))
+            }
         })
         .on_change(move |val: &SliderValue| {
             let next = val.end();
@@ -510,40 +526,8 @@ fn wrap_track_events(
         .into_element()
 }
 
-/// Maps `value` into a normalized `[0.0, 1.0]` fraction over `[min, max]`.
-pub fn slider_fraction(value: f64, min: f64, max: f64) -> f64 {
-    if !value.is_finite() || !min.is_finite() || !max.is_finite() || max <= min {
-        return 0.0;
-    }
-    ((value - min) / (max - min)).clamp(0.0, 1.0)
-}
-
-/// Quantizes `raw` onto `[min, max]` snapped to `step` increments from `min`.
-pub fn quantize_slider_value(raw: f64, min: f64, max: f64, step: f64) -> f64 {
-    if !min.is_finite() || !max.is_finite() {
-        return 0.0;
-    }
-    let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
-    let clamped = if raw.is_finite() {
-        raw.clamp(lo, hi)
-    } else {
-        lo
-    };
-    if !step.is_finite() || step <= 0.0 {
-        return clamped;
-    }
-    let k = ((clamped - lo) / step).round();
-    (lo + k * step).clamp(lo, hi)
-}
-
 fn center_x_du(frac: f64, track_w_pt: f32, unit: f32, pressed: bool) -> f32 {
-    let length_du = (track_w_pt / unit).max(1.0);
-    let pc = if pressed { 1.0 } else { 0.0 };
-    let half_w = REST_HALF.0 + (LENS_HALF.0 - REST_HALF.0) * pc;
-    let inset = half_w * (1.0 - 0.44 * pc);
-    let raw = frac as f32 * length_du - PRESS_LEAD_DU * pc;
-    let clamped = raw.clamp(inset, (length_du - inset).max(inset));
-    PAD_PT / unit + clamped
+    slider_center_x_du(frac, track_w_pt, unit, pressed, PAD_PT)
 }
 
 fn apply_velocity_stretch(

@@ -11,7 +11,13 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 
 use crate::icons::{IconName, icon};
+use crate::kernel::slide_to_confirm::{
+    SlideConfirmConfig, SlideConfirmEffect, SlideConfirmEvent, SlideConfirmKernel,
+    SlideConfirmPhase, SlideConfirmState, clamp_thumb_offset, compute_max_travel,
+};
 use crate::motion::{PRESS, SLIDE, animate_spring};
+
+pub use crate::kernel::slide_to_confirm::{should_confirm_drag, slide_progress};
 use crate::tokens::{
     BORDER_HAIRLINE, RADIUS_PILL, foreground, hex_rgb, muted_foreground, ring, stage_rgb,
 };
@@ -22,20 +28,9 @@ use crate::ui::glass_layer::{
 
 const THUMB_PAD_PT: f32 = 28.0;
 const TRACK_INSET_PT: f32 = 4.0;
-const FLICK_MIN_PROGRESS: f32 = 0.5;
-const FLICK_MIN_VELOCITY: f32 = 600.0;
 
 /// Lifecycle state of [`GlassSlideToConfirm`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GlassSlideState {
-    /// Resting at start, ready to slide.
-    #[default]
-    Idle,
-    /// Action running after reaching the end threshold.
-    Pending,
-    /// Confirmed at the end; stays locked until `reset_after_ms` elapses.
-    Success,
-}
+pub type GlassSlideState = SlideConfirmPhase;
 
 #[derive(Clone, Copy)]
 struct SlideMetrics {
@@ -270,104 +265,83 @@ impl GlassSlideToConfirm {
 
 #[derive(Clone)]
 struct SlideRuntime {
+    kernel_state: Signal<SlideConfirmState>,
     state: Signal<GlassSlideState>,
-    run_id: Signal<u64>,
-    travel_pt: Signal<f32>,
+    travel_denom: AnimatedValue,
+    travel_scale: AnimatedValue,
     drag_x: AnimatedValue,
     thumb_ctrl: GlassLayerController,
-    duration_ms: u64,
-    reset_after_ms: u64,
+    cfg: SlideConfirmConfig,
     on_confirm: Option<Rc<dyn Fn()>>,
     on_reset: Option<Rc<dyn Fn()>>,
 }
 
 impl SlideRuntime {
-    fn snap_home(&self) {
-        animate_spring(&self.drag_x, 0.0, SLIDE);
-        self.thumb_ctrl.on_press_up(false);
-        self.thumb_ctrl.set_frost(0.85);
-    }
-
-    fn land_success(&self, id: u64) {
-        if self.run_id.get_untracked() != id {
-            return;
+    fn dispatch(&self, event: SlideConfirmEvent) {
+        let cur = self.kernel_state.get_untracked();
+        let next = SlideConfirmKernel::transition(cur, event, self.cfg);
+        self.kernel_state.set(next.state);
+        if self.state.get_untracked() != next.state.phase {
+            self.state.set(next.state.phase);
         }
-        self.state.set(GlassSlideState::Success);
-        self.thumb_ctrl.set_frost(1.0);
-        self.thumb_ctrl.trigger_glow_pulse();
-        if let Some(cb) = &self.on_confirm {
-            cb();
+        self.travel_denom.set(next.state.max_travel.max(1.0));
+        self.travel_scale.set(next.state.max_travel);
+        if matches!(event, SlideConfirmEvent::Resize { .. })
+            && next.state.phase != GlassSlideState::Idle
+        {
+            self.drag_x.set(next.state.max_travel);
         }
-        if self.reset_after_ms > 0 {
-            let rt = self.clone();
-            drop(set_timeout(
-                Duration::from_millis(self.reset_after_ms),
-                move || {
-                    if rt.run_id.get_untracked() == id {
-                        rt.state.set(GlassSlideState::Idle);
-                        rt.snap_home();
-                        if let Some(cb) = &rt.on_reset {
-                            cb();
-                        }
-                    }
-                },
-            ));
+        for eff in next.effects {
+            self.apply_effect(eff);
         }
     }
 
-    fn confirm(&self) {
-        if self.state.get_untracked() != GlassSlideState::Idle {
-            return;
-        }
-        let next_id = self.run_id.get_untracked().wrapping_add(1);
-        self.run_id.set(next_id);
-        let travel = self.travel_pt.get_untracked();
-        animate_spring(&self.drag_x, travel, SLIDE);
-        self.thumb_ctrl.on_press_up(false);
-
-        if self.duration_ms == 0 {
-            self.land_success(next_id);
-        } else {
-            self.state.set(GlassSlideState::Pending);
-            let rt = self.clone();
-            drop(set_timeout(
-                Duration::from_millis(self.duration_ms),
-                move || {
-                    rt.land_success(next_id);
-                },
-            ));
+    fn apply_effect(&self, effect: SlideConfirmEffect) {
+        match effect {
+            SlideConfirmEffect::SnapHome => {
+                animate_spring(&self.drag_x, 0.0, SLIDE);
+                self.thumb_ctrl.on_press_up(false);
+                self.thumb_ctrl.set_frost(0.85);
+            }
+            SlideConfirmEffect::SnapToEnd { target_x } => {
+                animate_spring(&self.drag_x, target_x, SLIDE);
+                self.thumb_ctrl.on_press_up(false);
+            }
+            SlideConfirmEffect::SchedulePending {
+                run_id,
+                duration_ms,
+            } => {
+                let rt = self.clone();
+                drop(set_timeout(Duration::from_millis(duration_ms), move || {
+                    rt.dispatch(SlideConfirmEvent::PendingElapsed { run_id });
+                }));
+            }
+            SlideConfirmEffect::NotifyConfirm => {
+                self.thumb_ctrl.set_frost(1.0);
+                self.thumb_ctrl.trigger_glow_pulse();
+                if let Some(cb) = &self.on_confirm {
+                    cb();
+                }
+            }
+            SlideConfirmEffect::ScheduleReset {
+                run_id,
+                reset_after_ms,
+            } => {
+                let rt = self.clone();
+                drop(set_timeout(
+                    Duration::from_millis(reset_after_ms),
+                    move || {
+                        rt.dispatch(SlideConfirmEvent::ResetElapsed { run_id });
+                    },
+                ));
+            }
+            SlideConfirmEffect::NotifyReset => {
+                if let Some(cb) = &self.on_reset {
+                    cb();
+                }
+            }
         }
     }
-}
-
-/// Normalizes horizontal drag `translation_x` against `travel` into `[0.0, 1.0]`.
-pub fn slide_progress(translation_x: f32, travel: f32) -> f32 {
-    if !translation_x.is_finite() || !travel.is_finite() {
-        return 0.0;
-    }
-    (translation_x / travel.max(1.0)).clamp(0.0, 1.0)
-}
-
-/// Decides whether a completed drag confirms based on `threshold` or flick velocity.
-pub fn should_confirm_drag(
-    translation_x: f32,
-    velocity_x: f32,
-    travel: f32,
-    threshold: f32,
-) -> bool {
-    let progress = slide_progress(translation_x, travel);
-    let clamped_threshold = if threshold.is_finite() {
-        threshold.clamp(0.4, 1.0)
-    } else {
-        0.9
-    };
-    let vel = if velocity_x.is_finite() {
-        velocity_x
-    } else {
-        0.0
-    };
-    let flick = progress >= FLICK_MIN_PROGRESS && vel >= FLICK_MIN_VELOCITY;
-    progress >= clamped_threshold || flick
 }
 
 fn build_thumb_glyph(
@@ -436,7 +410,7 @@ struct SlideThumbSpec {
 fn build_slide_thumb(
     spec: SlideThumbSpec,
     state: Signal<GlassSlideState>,
-    drag_x: AnimatedValue,
+    clamped_x: AnimatedNode,
     spin_deg: AnimatedValue,
     thumb_ctrl: GlassLayerController,
 ) -> View {
@@ -479,7 +453,7 @@ fn build_slide_thumb(
         .rounded(RADIUS_PILL)
         .items_center()
         .justify_center()
-        .bind_translate_x(&drag_x)
+        .bind_translate_x(&clamped_x)
         .style_with(move |s| {
             if thumb_ready.get() {
                 s.bg(transparent_black())
@@ -541,12 +515,11 @@ fn build_slide_track(
     label: SharedString,
     width: Option<f32>,
     disabled: bool,
-    threshold: f32,
     test_id: Option<&'static str>,
 ) -> View {
     let state = rt.state;
-    let travel_pt = rt.travel_pt;
     let drag_x = rt.drag_x;
+    let rt_layout = rt.clone();
     let rt_start = rt.clone();
     let rt_end = rt.clone();
     let rt_key = rt.clone();
@@ -571,11 +544,11 @@ fn build_slide_track(
         .focus_visible(|s| s.outline(px(2.0)).outline_color(ring))
         .disabled_style(|s| s.opacity(0.4))
         .on_layout(move |bounds: &Bounds<Points>| {
-            let travel = (bounds.size.width.0 - metrics.track_h).max(1.0);
-            travel_pt.set(travel);
-            if state.get_untracked() != GlassSlideState::Idle {
-                drag_x.set(travel);
-            }
+            rt_layout.dispatch(SlideConfirmEvent::Resize {
+                track_width: bounds.size.width.0,
+                thumb_width: metrics.thumb_d,
+                inset: TRACK_INSET_PT,
+            });
         })
         .pan_enabled(move || !disabled && state.get() == GlassSlideState::Idle)
         .pan_values(Some(&drag_x), None)
@@ -590,14 +563,14 @@ fn build_slide_track(
             if disabled || rt_end.state.get_untracked() != GlassSlideState::Idle {
                 return;
             }
-            let travel = rt_end.travel_pt.get_untracked();
-            if !e.cancelled
-                && should_confirm_drag(e.translation.x.0, e.velocity_x, travel, threshold)
-            {
-                rt_end.confirm();
-            } else {
-                rt_end.snap_home();
-            }
+            let max_travel = rt_end.kernel_state.get_untracked().max_travel;
+            let clamped = clamp_thumb_offset(e.translation.x.0, max_travel);
+            rt_end.drag_x.set(clamped);
+            rt_end.dispatch(SlideConfirmEvent::DragEnd {
+                raw_dx: e.translation.x.0,
+                velocity_x: e.velocity_x,
+                cancelled: e.cancelled,
+            });
         })
         .on_key_down(move |e: &KeyEvent| {
             if disabled || rt_key.state.get_untracked() != GlassSlideState::Idle {
@@ -605,12 +578,12 @@ fn build_slide_track(
             }
             let k = e.key.as_str();
             if k == "enter" || k == "space" || k == "end" {
-                rt_key.confirm();
+                rt_key.dispatch(SlideConfirmEvent::Activate);
             }
         })
         .on_press(move |e: &PressEvent| {
             if !disabled && e.clicks == 0 {
-                rt.confirm();
+                rt.dispatch(SlideConfirmEvent::Activate);
             }
         })
 }
@@ -619,23 +592,38 @@ impl IntoElement for GlassSlideToConfirm {
     fn into_element(self) -> AnyElement {
         let metrics = slide_metrics(self.size);
         let init_width = self.width.unwrap_or(288.0);
-        let travel_pt = signal((init_width - metrics.track_h).max(1.0));
+        let init_travel = compute_max_travel(init_width, metrics.thumb_d, TRACK_INSET_PT);
+        let kernel_state = signal(SlideConfirmState::new(
+            init_width,
+            metrics.thumb_d,
+            TRACK_INSET_PT,
+        ));
         let state = signal(GlassSlideState::Idle);
-        let run_id = signal(0_u64);
         let drag_x = animated_value(0.0);
+        let travel_denom = animated_value(init_travel.max(1.0));
+        let travel_scale = animated_value(init_travel);
+        let clamped_x = drag_x
+            .div(&travel_denom)
+            .interpolate(&[0.0, 1.0], &[0.0, 1.0])
+            .mul(&travel_scale);
         let spin_deg = animated_value(0.0);
         let thumb_ctrl =
             GlassLayerController::new(metrics.thumb_d, metrics.thumb_d, THUMB_PAD_PT, 0.85);
         bind_slide_spinner(state, spin_deg);
 
         let rt = SlideRuntime {
+            kernel_state,
             state,
-            run_id,
-            travel_pt,
+            travel_denom,
+            travel_scale,
             drag_x,
             thumb_ctrl,
-            duration_ms: self.duration_ms,
-            reset_after_ms: self.reset_after_ms,
+            cfg: SlideConfirmConfig {
+                threshold: self.threshold,
+                duration_ms: self.duration_ms,
+                reset_after_ms: self.reset_after_ms,
+                disabled: self.disabled,
+            },
             on_confirm: self.on_confirm,
             on_reset: self.on_reset,
         };
@@ -649,7 +637,7 @@ impl IntoElement for GlassSlideToConfirm {
             idle_icon: self.icon,
             square_stop: self.square_stop_icon,
         };
-        let thumb = build_slide_thumb(thumb_spec, state, drag_x, spin_deg, thumb_ctrl);
+        let thumb = build_slide_thumb(thumb_spec, state, clamped_x, spin_deg, thumb_ctrl);
         let label_overlay = build_slide_label_overlay(
             metrics,
             state,
@@ -678,7 +666,6 @@ impl IntoElement for GlassSlideToConfirm {
             self.label,
             self.width,
             self.disabled,
-            self.threshold,
             self.test_id,
         )
         .child(fill_layer)

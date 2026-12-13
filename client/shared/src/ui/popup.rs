@@ -20,7 +20,7 @@ use crate::ui::glass_layer::{
 mod tests;
 
 const TRIGGER_PAD_PT: f32 = 16.0;
-const PANEL_PAD_PT: f32 = 36.0;
+const PANEL_PAD_PT: f32 = 28.0;
 const DEFAULT_TRIGGER_W: f32 = 160.0;
 const DEFAULT_TRIGGER_H: f32 = 44.0;
 const DEFAULT_PANEL_W: f32 = 220.0;
@@ -532,7 +532,10 @@ pub fn glass_popup_surface(
     if let Some(max_w) = max_width {
         panel = panel.max_w(px(max_w));
     }
-    panel
+    view()
+        .p(px(PANEL_PAD_PT))
+        .pointer_events(PointerEvents::BoxNone)
+        .child(panel)
 }
 
 type PopupContentBuilder = Rc<dyn Fn() -> AnyElement>;
@@ -706,7 +709,7 @@ impl IntoElement for GlassPopup {
             });
         }
         let trigger_h = self.trigger_config.height;
-        let offset = resolved_offset(self.over, self.offset, trigger_h);
+        let offset = px(resolved_offset(self.over, self.offset, trigger_h).0 - PANEL_PAD_PT);
         let on_open_change = self.on_open_change;
         let trigger_inner = self
             .trigger_content

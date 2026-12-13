@@ -13,6 +13,7 @@ use nsh_core::{
 };
 
 use self::calendar::short_month_name;
+use crate::kernel::date_reel::{column_entry_value, year_column_index, year_span_count};
 use crate::motion::{SpringSpec, animate_raw_spring, animate_spring, rubber_band};
 use crate::tokens::{foreground, muted_foreground, text_body_sm};
 
@@ -262,10 +263,13 @@ struct ColumnSpec {
 
 impl ColumnSpec {
     fn index_of(self, val: DateReelValue, hour_cycle: HourCycle) -> usize {
+        if self.kind == ColumnKind::Year {
+            return year_column_index(val.year, self.min, self.count);
+        }
         let raw = match self.kind {
             ColumnKind::Month => val.month as i32 - self.min,
             ColumnKind::Day => val.day as i32 - self.min,
-            ColumnKind::Year => val.year - self.min,
+            ColumnKind::Year => 0,
             ColumnKind::Hour => match hour_cycle {
                 HourCycle::Twelve => {
                     let h12 = val.hour % 12;
@@ -287,11 +291,11 @@ impl ColumnSpec {
         hour_cycle: HourCycle,
     ) -> DateReelValue {
         let idx = if self.cyclic {
-            raw_idx.rem_euclid(self.count as isize) as i32
+            raw_idx.rem_euclid(self.count as isize) as i64
         } else {
-            raw_idx.clamp(0, self.count.saturating_sub(1) as isize) as i32
+            raw_idx.clamp(0, self.count.saturating_sub(1) as isize) as i64
         };
-        let entry = self.min + idx * self.step;
+        let entry = column_entry_value(self.min, idx, self.step);
         match self.kind {
             ColumnKind::Month => val.month = entry as u8,
             ColumnKind::Day => val.day = entry as u8,
@@ -317,8 +321,8 @@ impl ColumnSpec {
         if !self.cyclic && (raw_idx < 0 || raw_idx >= self.count as isize) {
             return None;
         }
-        let idx = raw_idx.rem_euclid(self.count as isize) as i32;
-        let v = self.min + idx * self.step;
+        let idx = raw_idx.rem_euclid(self.count as isize) as i64;
+        let v = column_entry_value(self.min, idx, self.step);
         Some(match self.kind {
             ColumnKind::Month => short_month_name(v as u8).to_owned(),
             ColumnKind::Day | ColumnKind::Year => format!("{v}"),
@@ -370,7 +374,7 @@ pub fn spin_date_reel_column(
         DateReelColumn::Year => ColumnSpec {
             kind: ColumnKind::Year,
             min: lo_year,
-            count: (hi_year - lo_year + 1).max(1) as usize,
+            count: year_span_count(lo_year, hi_year),
             step: 1,
             cyclic: false,
             width_pt: 62.0,
@@ -556,7 +560,7 @@ fn columns_for(
         cols.push(ColumnSpec {
             kind: ColumnKind::Year,
             min: min_year,
-            count: (max_year - min_year + 1).max(1) as usize,
+            count: year_span_count(min_year, max_year),
             step: 1,
             cyclic: false,
             width_pt: 62.0,

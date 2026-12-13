@@ -3,11 +3,12 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use nsh_base::{ToastManager, ToastMotion, ToastOptions, ToastTransitionStatus};
+use nsh_base::{ToastMotion, ToastTransitionStatus};
 use nsh_core::prelude::*;
 use nsh_core::time::{Instant, now};
 
 use crate::icons::{IconName, icon};
+use crate::kernel::toast::{ToastKernel, ToastSlotStatus, toast_card_is_interactive};
 use crate::motion::{PRESS, animate_spring, animate_timing};
 use crate::sweep::{SweepController, use_sweep};
 use crate::tokens;
@@ -25,13 +26,29 @@ const DEFAULT_WIDTH_PT: f32 = 360.0;
 const DEFAULT_VIEWPORT_W: f32 = 1440.0;
 const TOAST_HEIGHT_EST_PT: f32 = 68.0;
 const TOAST_GAP_PT: f32 = 10.0;
-const COLLAPSED_PEEK_PT: f32 = 10.0;
+const COLLAPSED_PEEK_PT: f32 = 12.0;
 const COLLAPSED_SCALE_STEP: f32 = 0.05;
 const COLLAPSED_VISIBLE: usize = 3;
 const HEADER_HEIGHT_PT: f32 = 44.0;
 const HEADER_GAP_PT: f32 = 10.0;
 const TOAST_RADIUS_PT: f32 = 22.0;
-const TOAST_PAD_PT: f32 = 20.0;
+const TOAST_PAD_PT: f32 = 14.0;
+
+const TOAST_OPTICS: GlassOptics = GlassOptics {
+    corner_radius: TOAST_RADIUS_PT,
+    refract: 10.0,
+    frost_blur: 14.0,
+    frost_mix: 0.96,
+    frost_cover: 0.42,
+    mirror_line: 0.16,
+    mirror_band: 0.12,
+    mirror_reach: 18.0,
+    shadow: 0.14,
+    shadow_soft: 20.0,
+    shadow_offset: 10.0,
+    shadow_flush: 1.0,
+    ..GlassOptics::CARD
+};
 
 /// Unique identifier for a toast inside [`ToastStore`].
 pub type ToastId = u64;
@@ -171,12 +188,21 @@ fn glass_toast_motion() -> ToastMotion {
     }
 }
 
+fn slot_to_transition_status(status: ToastSlotStatus) -> ToastTransitionStatus {
+    match status {
+        ToastSlotStatus::Starting => ToastTransitionStatus::Starting,
+        ToastSlotStatus::Present => ToastTransitionStatus::Present,
+        ToastSlotStatus::Ending => ToastTransitionStatus::Ending,
+    }
+}
+
 /// Reactive `Copy` store managing the Liquid Glass toast queue, expansion, and gather ripple.
 #[derive(Clone, Copy)]
 pub struct ToastStore {
-    manager: Stored<ToastManager<ToastId, ToastItem>>,
+    kernel: Stored<ToastKernel>,
+    items: Stored<Vec<ToastItem>>,
+    last_advance: Stored<Instant>,
     revision: Signal<u64>,
-    next_id: Signal<ToastId>,
     expanded: Signal<bool>,
     viewport_width: Signal<f32>,
     sweep: Stored<Option<SweepController>>,
@@ -186,10 +212,14 @@ pub struct ToastStore {
 impl ToastStore {
     /// Creates an empty toast store bound to the current reactive owner.
     pub fn new() -> Self {
+        let motion = glass_toast_motion();
+        let enter_ms = motion.duration.as_millis() as u64;
+        let exit_ms = motion.exit_duration.as_millis() as u64;
         Self {
-            manager: stored(ToastManager::new(glass_toast_motion())),
+            kernel: stored(ToastKernel::new(enter_ms, exit_ms, 4)),
+            items: stored(Vec::new()),
+            last_advance: stored(now()),
             revision: signal(0),
-            next_id: signal(1),
             expanded: signal(false),
             viewport_width: signal(DEFAULT_VIEWPORT_W),
             sweep: stored(use_sweep()),
@@ -199,9 +229,7 @@ impl ToastStore {
 
     /// Pushes a new toast onto the stack and fires the top-right page-gather ripple.
     pub fn push(&self, input: ToastInput) -> ToastId {
-        let id = self.next_id.get_untracked();
-        self.next_id.set(id.wrapping_add(1));
-        let duration = input.duration_ms.map(Duration::from_millis);
+        let id = self.kernel.with(|k| k.push(input.duration_ms));
         let item = ToastItem {
             id,
             title: input.title,
@@ -211,10 +239,14 @@ impl ToastStore {
             action: input.action,
             duration_ms: input.duration_ms,
         };
-        let ts = now();
-        self.manager.with(|mgr| {
-            drop(mgr.push(id, item, ToastOptions::timeout(duration), ts));
+        self.items.with(|list| {
+            list.push(item);
+            let live_ids: Vec<u64> = self
+                .kernel
+                .with(|k| k.visible_slots(16).into_iter().map(|s| s.id).collect());
+            list.retain(|entry| live_ids.contains(&entry.id));
         });
+        self.last_advance.replace(now());
         self.revision.update(|r| *r = r.wrapping_add(1));
         if self.gather_enabled.get_untracked()
             && let Some(sweep) = self.sweep.get()
@@ -232,31 +264,17 @@ impl ToastStore {
 
     /// Dismisses a single toast by `id`.
     pub fn dismiss(&self, id: ToastId) {
-        let ts = now();
-        let active_after = self.manager.with(|mgr| {
-            let count = mgr
-                .iter()
-                .filter(|(item_id, _, status)| {
-                    **item_id != id && *status != ToastTransitionStatus::Ending
-                })
-                .count();
-            let _ = mgr.dismiss(&id, ts);
-            count
-        });
+        let _ = self.kernel.with(|k| k.dismiss(id));
+        let next_expanded = self.kernel.with(|k| k.is_expanded());
+        self.expanded.set(next_expanded);
         self.revision.update(|r| *r = r.wrapping_add(1));
-        if active_after < 2 {
-            self.expanded.set(false);
-        }
     }
 
     /// Dismisses all toasts in the stack and collapses the list header.
     pub fn dismiss_all(&self) {
-        let ts = now();
-        self.manager.with(|mgr| {
-            drop(mgr.dismiss_all(ts));
-        });
-        self.revision.update(|r| *r = r.wrapping_add(1));
+        let _ = self.kernel.with(|k| k.dismiss_all());
         self.expanded.set(false);
+        self.revision.update(|r| *r = r.wrapping_add(1));
     }
 
     /// Returns whether the stack is currently expanded into a full list (reactive).
@@ -266,16 +284,16 @@ impl ToastStore {
 
     /// Expands or collapses the toast stack.
     pub fn set_expanded(&self, expanded: bool) {
-        if expanded && self.active_count_untracked() < 2 {
-            return;
-        }
-        self.expanded.set(expanded);
+        self.kernel.with(|k| k.set_expanded(expanded));
+        let actual = self.kernel.with(|k| k.is_expanded());
+        self.expanded.set(actual);
     }
 
     /// Toggles the expanded list state when at least two toasts are active.
     pub fn toggle_expanded(&self) {
-        let next = !self.expanded.get_untracked();
-        self.set_expanded(next);
+        self.kernel.with(|k| k.toggle_expanded());
+        let actual = self.kernel.with(|k| k.is_expanded());
+        self.expanded.set(actual);
     }
 
     /// Returns the number of active (non-ending) toasts (reactive).
@@ -287,31 +305,41 @@ impl ToastStore {
     /// Returns the total mounted toast count including exiting toasts (reactive).
     pub fn total_mounted(&self) -> usize {
         let _ = self.revision.get();
-        self.manager.with(|mgr| mgr.len())
+        self.kernel.with(|k| k.total_mounted())
     }
 
     /// Snapshots visible toasts up to `limit`, oldest first (reactive).
     pub fn visible_items(&self, limit: usize) -> Vec<(ToastId, ToastItem, ToastTransitionStatus)> {
         let _ = self.revision.get();
-        self.manager.with(|mgr| {
-            mgr.visible(limit)
-                .map(|(id, item, status)| (*id, item.clone(), status))
+        let slots = self.kernel.with(|k| k.visible_slots(limit));
+        self.items.with(|list| {
+            slots
+                .into_iter()
+                .filter_map(|slot| {
+                    let item = list.iter().find(|entry| entry.id == slot.id)?.clone();
+                    Some((slot.id, item, slot_to_transition_status(slot.status)))
+                })
                 .collect()
         })
     }
 
     /// Advances toast lifecycle and auto-dismiss timers (paused while expanded).
     pub fn advance(&self, at: Instant) {
-        if self.manager.with(|mgr| mgr.is_empty()) {
+        let prev = self.last_advance.replace(at);
+        if self.kernel.with(|k| k.total_mounted() == 0) {
             return;
         }
-        let paused = self.expanded.get_untracked();
-        let changed = self.manager.with(|mgr| mgr.advance(at, paused).changed);
+        let dt_ms = at.saturating_duration_since(prev).as_millis() as u64;
+        let changed = self.kernel.with(|k| k.advance(dt_ms));
         if changed {
+            let live_ids: Vec<u64> = self
+                .kernel
+                .with(|k| k.visible_slots(16).into_iter().map(|s| s.id).collect());
+            self.items
+                .with(|list| list.retain(|entry| live_ids.contains(&entry.id)));
+            let next_expanded = self.kernel.with(|k| k.is_expanded());
+            self.expanded.set(next_expanded);
             self.revision.update(|r| *r = r.wrapping_add(1));
-            if self.active_count_untracked() < 2 {
-                self.expanded.set(false);
-            }
         }
     }
 
@@ -334,22 +362,14 @@ impl ToastStore {
     }
 
     fn active_count_untracked(&self) -> usize {
-        self.manager.with(|mgr| {
-            mgr.iter()
-                .filter(|(_, _, status)| *status != ToastTransitionStatus::Ending)
-                .count()
-        })
+        self.kernel.with(|k| k.active_count())
     }
 
     fn dismiss_newest(&self) {
-        let newest = self.manager.with(|mgr| {
-            mgr.iter()
-                .rev()
-                .find(|(_, _, status)| *status != ToastTransitionStatus::Ending)
-                .map(|(id, _, _)| *id)
-        });
-        if let Some(id) = newest {
-            self.dismiss(id);
+        if self.kernel.with(|k| k.dismiss_newest()).is_some() {
+            let next_expanded = self.kernel.with(|k| k.is_expanded());
+            self.expanded.set(next_expanded);
+            self.revision.update(|r| *r = r.wrapping_add(1));
         }
     }
 }
@@ -529,6 +549,7 @@ fn render_header_bar(
 
     view()
         .relative()
+        .w_full()
         .flex_row()
         .items_center()
         .gap(px(8.0))
@@ -548,8 +569,11 @@ fn render_header_bar(
         .on_layout(move |bounds: &Bounds<Points>| header_ctrl.sync_layout(bounds))
         .child(underlay)
         .child(
-            text(title)
+            text(title.clone())
                 .flex_1()
+                .min_w(px(0.0))
+                .role(AccessibilityRole::Header)
+                .label(title)
                 .text_size(px(15.0))
                 .line_height(px(20.0))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -594,8 +618,14 @@ fn drive_toast_motion(
     });
 }
 
-fn build_toast_row(item: &ToastItem, card_ctrl: GlassLayerController, store: ToastStore) -> View {
+fn build_toast_row(
+    item: &ToastItem,
+    card_ctrl: GlassLayerController,
+    store: ToastStore,
+    rank: Memo<usize>,
+) -> View {
     let id = item.id;
+    let interactive = computed(move || toast_card_is_interactive(rank.get(), store.is_expanded()));
     let mut text_col = view().flex_1().flex_col().gap(px(2.0)).child(
         tokens::text_body_sm(text(item.title.clone()))
             .font_weight(FontWeight::SEMIBOLD)
@@ -615,52 +645,61 @@ fn build_toast_row(item: &ToastItem, card_ctrl: GlassLayerController, store: Toa
 
     if let Some(action) = item.action.clone() {
         let on_press = action.on_press;
-        row = row.child(
+        let label = action.label;
+        row = row.child(when(
+            move || interactive.get(),
+            move || {
+                let on_press = on_press.clone();
+                let label = label.clone();
+                view()
+                    .h(px(32.0))
+                    .px(px(14.0))
+                    .rounded(tokens::RADIUS_PILL)
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .role(AccessibilityRole::Button)
+                    .bg(move || tokens::foreground().opacity(0.08))
+                    .hover(|s| s.bg(move || tokens::foreground().opacity(0.15)))
+                    .active(|s| s.opacity(0.85))
+                    .on_press(move || {
+                        card_ctrl.trigger_glow_pulse();
+                        if let Some(cb) = &on_press {
+                            cb();
+                        }
+                        store.dismiss(id);
+                    })
+                    .child(
+                        tokens::text_ui(text(label))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens::foreground),
+                    )
+            },
+        ));
+    }
+
+    let dismiss_label: SharedString = format!("Dismiss {}", item.title).into();
+    row.child(when(
+        move || interactive.get(),
+        move || {
             view()
-                .h(px(32.0))
-                .px(px(14.0))
+                .w(px(24.0))
+                .h(px(24.0))
                 .rounded(tokens::RADIUS_PILL)
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
                 .role(AccessibilityRole::Button)
-                .bg(move || tokens::foreground().opacity(0.08))
-                .hover(|s| s.bg(move || tokens::foreground().opacity(0.15)))
-                .active(|s| s.opacity(0.85))
-                .on_press(move || {
-                    card_ctrl.trigger_glow_pulse();
-                    if let Some(cb) = &on_press {
-                        cb();
-                    }
-                    store.dismiss(id);
-                })
+                .label(dismiss_label.clone())
+                .hover(|s| s.bg(move || tokens::foreground().opacity(0.10)))
+                .on_press(move || store.dismiss(id))
                 .child(
-                    tokens::text_ui(text(action.label))
-                        .font_weight(FontWeight::SEMIBOLD)
+                    icon(IconName::X, 12.0)
+                        .opacity(0.6)
                         .text_color(tokens::foreground),
-                ),
-        );
-    }
-
-    let dismiss_label: SharedString = format!("Dismiss {}", item.title).into();
-    row.child(
-        view()
-            .w(px(24.0))
-            .h(px(24.0))
-            .rounded(tokens::RADIUS_PILL)
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .role(AccessibilityRole::Button)
-            .label(dismiss_label)
-            .hover(|s| s.bg(move || tokens::foreground().opacity(0.10)))
-            .on_press(move || store.dismiss(id))
-            .child(
-                icon(IconName::X, 12.0)
-                    .opacity(0.6)
-                    .text_color(tokens::foreground),
-            ),
-    )
+                )
+        },
+    ))
 }
 
 fn render_toast_card(
@@ -674,7 +713,7 @@ fn render_toast_card(
         width,
         TOAST_HEIGHT_EST_PT,
         TOAST_PAD_PT,
-        GlassOptics::CARD.frost_cover,
+        TOAST_OPTICS.frost_cover,
     );
     let card_ready = signal(false);
     let enter_y = animated_value(-12.0);
@@ -686,10 +725,7 @@ fn render_toast_card(
         card_ctrl,
         GlassUnderlayConfig {
             material: GlassMaterial::Frosted,
-            optics: GlassOptics {
-                corner_radius: TOAST_RADIUS_PT,
-                ..GlassOptics::CARD
-            },
+            optics: TOAST_OPTICS,
             pad: TOAST_PAD_PT,
             render_scale: 0.5,
         },
@@ -697,7 +733,7 @@ fn render_toast_card(
         || tokens::surface_rgb(dark()),
         card_ready,
     );
-    let row = build_toast_row(&item, card_ctrl, store);
+    let row = build_toast_row(&item, card_ctrl, store, rank);
 
     view()
         .absolute()
@@ -709,7 +745,6 @@ fn render_toast_card(
         .pr(px(12.0))
         .rounded(px(TOAST_RADIUS_PT))
         .border_1()
-        .shadow_lg()
         .role(AccessibilityRole::Alert)
         .label(item.title)
         .bind_translate_y(&enter_y)
@@ -717,12 +752,19 @@ fn render_toast_card(
         .bind_opacity(&opacity)
         .style_with(move |s| {
             let r = rank.get();
-            let top_pt = if store.is_expanded() {
+            let expanded = store.is_expanded();
+            let top_pt = if expanded {
                 (r as f32) * (TOAST_HEIGHT_EST_PT + TOAST_GAP_PT)
             } else {
                 (r as f32) * COLLAPSED_PEEK_PT
             };
             let positioned = s.top(px(top_pt));
+            let interactive = toast_card_is_interactive(r, expanded);
+            let positioned = if interactive {
+                positioned
+            } else {
+                positioned.pointer_events(PointerEvents::None)
+            };
             if card_ready.get() {
                 positioned
                     .border_color(rgba(0x0000_0000))
@@ -731,6 +773,7 @@ fn render_toast_card(
                 positioned
                     .border_color(tokens::border_strong())
                     .bg(tokens::surface().opacity(0.92))
+                    .shadow_lg()
             }
         })
         .on_layout(move |bounds: &Bounds<Points>| card_ctrl.sync_layout(bounds))

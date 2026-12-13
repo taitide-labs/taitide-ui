@@ -27,6 +27,7 @@ taitide-shared = { path = "client/shared" }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 let_underscore_drop = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 allow_attributes = "forbid"

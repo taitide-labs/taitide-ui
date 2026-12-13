@@ -3,6 +3,7 @@
 use nsh_core::prelude::*;
 use nsh_core::shader::UniformValue;
 
+use crate::kernel::search::{MAX_SEARCH_DROPLETS, SEARCH_DROPLET_GAP_PT, SEARCH_DROPLET_SIZE_PT};
 use crate::motion::{BUD_BODY, BUD_IN, BUD_OUT, SpringSpec, animate_raw_spring, animate_spring};
 use crate::shaders::liquid_glass_shader;
 use crate::tokens::{background_rgb, surface_rgb};
@@ -10,9 +11,10 @@ use crate::ui::glass_layer::{GlassLayerController, GlassMaterial, GlassOptics};
 
 pub(super) const HEIGHT_PT: f32 = 48.0;
 pub(super) const UNIT_PT_PER_DU: f32 = HEIGHT_PT / 120.0;
-pub(super) const PAD_PT: f32 = 28.0;
-pub(super) const DROP_GAP_PT: f32 = 8.0;
-pub(super) const MAX_DROPLETS: usize = 4;
+pub(super) const PAD_PT: f32 = 24.0;
+pub(super) const DROPLET_SIZE_PT: f32 = SEARCH_DROPLET_SIZE_PT;
+pub(super) const DROP_GAP_PT: f32 = SEARCH_DROPLET_GAP_PT;
+pub(super) const MAX_DROPLETS: usize = MAX_SEARCH_DROPLETS;
 
 pub(super) const SEARCH_OPTICS: GlassOptics = GlassOptics {
     saturation: 1.55,
@@ -82,9 +84,10 @@ pub(super) fn animate_droplets(
     host_w: f32,
 ) {
     let active_count = count.min(MAX_DROPLETS);
-    let room_pt = active_count as f32 * (HEIGHT_PT + DROP_GAP_PT);
+    let pitch_pt = DROPLET_SIZE_PT + DROP_GAP_PT;
+    let room_pt = active_count as f32 * pitch_pt;
     let body_hx = if apart && active_count > 0 {
-        ((host_w - room_pt) * 0.5).max(60.0)
+        ((host_w - room_pt) * 0.5).max(48.0)
     } else {
         host_w * 0.5
     };
@@ -103,18 +106,19 @@ pub(super) fn animate_droplets(
     });
 
     let spec = if apart { BUD_OUT } else { BUD_IN };
-    let rest_edge_du = (host_w * 0.5 - HEIGHT_PT * 0.5) / UNIT_PT_PER_DU;
+    let rest_edge_du = (host_w * 0.5 - DROPLET_SIZE_PT * 0.5) / UNIT_PT_PER_DU;
+    let drop_radius_du = (DROPLET_SIZE_PT * 0.5) / UNIT_PT_PER_DU;
 
     for (idx, d) in droplets.iter().enumerate() {
         let from_right = active_count.saturating_sub(1).saturating_sub(idx);
-        let right_pt = from_right as f32 * (HEIGHT_PT + DROP_GAP_PT);
+        let right_pt = from_right as f32 * pitch_pt;
         let target_x_du = if apart && idx < active_count {
-            (host_w * 0.5 - HEIGHT_PT * 0.5 - right_pt) / UNIT_PT_PER_DU
+            (host_w * 0.5 - DROPLET_SIZE_PT * 0.5 - right_pt) / UNIT_PT_PER_DU
         } else {
             rest_edge_du
         };
         let target_r = if apart && idx < active_count {
-            58.0
+            drop_radius_du
         } else {
             0.0
         };

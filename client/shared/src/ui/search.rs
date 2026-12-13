@@ -14,13 +14,16 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use self::glass::{
-    DROP_GAP_PT, DropletAnim, HEIGHT_PT, MAX_DROPLETS, PAD_PT, SEARCH_OPTICS, UNIT_PT_PER_DU,
-    animate_droplets, animate_host_height, search_glass_underlay,
+    DROP_GAP_PT, DROPLET_SIZE_PT, DropletAnim, HEIGHT_PT, MAX_DROPLETS, PAD_PT, SEARCH_OPTICS,
+    UNIT_PT_PER_DU, animate_droplets, animate_host_height, search_glass_underlay,
 };
 use self::model::{
     RankedRow, ResolveCallback, SearchResponder, completion_for, compute_ranked_rows,
 };
 use crate::icons::{IconName, icon};
+use crate::kernel::search::{
+    SearchEvent, SearchKernel, SearchPhase, SearchState as KernelSearchState, droplet_fit_count,
+};
 use crate::motion::{GlassTempo, LIGHT_FADE, animate_spring, glass_tempo};
 use crate::tokens::{brand, foreground, muted_foreground, text_caption, text_ui};
 use crate::ui::glass_layer::{GlassLayerController, GlassMaterial};
@@ -31,7 +34,6 @@ type ActionCallback = Rc<dyn Fn(GlassSearchAction)>;
 type QueryCallback = Rc<dyn Fn(String)>;
 type LayerCallback = Rc<dyn Fn(Option<SharedString>)>;
 
-const BODY_MIN_PT: f32 = 120.0;
 const MELT_DELAY_MS: u64 = 91;
 
 /// Builder for the Liquid Glass multi-layer search component (`GlassSearch`).
@@ -162,8 +164,10 @@ impl IntoElement for GlassSearch {
 #[derive(Clone)]
 struct SearchState {
     layers: Vec<GlassSearchLayer>,
+    kernel: Stored<KernelSearchState>,
     query: Signal<String>,
     chosen_layer: Signal<Option<SharedString>>,
+    dismissed: Signal<bool>,
     remote: Signal<Vec<(SharedString, Vec<GlassSearchItem>)>>,
     waiting: Signal<usize>,
     highlighted: Signal<usize>,
@@ -172,7 +176,9 @@ struct SearchState {
     rested: Signal<bool>,
     melting: Signal<bool>,
     host_w: Signal<f32>,
+    panel_h: Signal<f32>,
     shader_ready: Signal<bool>,
+    host_ref: ElementRef,
     input_ref: ElementRef,
     ctrl: GlassLayerController,
     droplets: [DropletAnim; MAX_DROPLETS],
@@ -183,11 +189,49 @@ struct SearchState {
     on_layer_change: Option<LayerCallback>,
 }
 
-fn render_search(cfg: &GlassSearch) -> AnyElement {
-    let state = SearchState {
+impl SearchState {
+    fn sync_from_kernel(&self, ks: &KernelSearchState) {
+        if self.query.get_untracked() != ks.query {
+            self.query.set(ks.query.clone());
+        }
+        let layer_next = ks.chosen_layer.clone().map(SharedString::from);
+        if self.chosen_layer.get_untracked() != layer_next {
+            self.chosen_layer.set(layer_next);
+        }
+        let is_dismissed = ks.phase == SearchPhase::Dismissed;
+        if self.dismissed.get_untracked() != is_dismissed {
+            self.dismissed.set(is_dismissed);
+        }
+        if self.focused.get_untracked() != ks.focused {
+            self.focused.set(ks.focused);
+        }
+        if self.hovered.get_untracked() != ks.hovered {
+            self.hovered.set(ks.hovered);
+        }
+        if self.rested.get_untracked() != ks.rested {
+            self.rested.set(ks.rested);
+        }
+    }
+
+    fn dispatch(&self, event: SearchEvent) -> bool {
+        let outcome = self.kernel.with(|ks| SearchKernel::transition(ks, event));
+        self.kernel.with(|ks| self.sync_from_kernel(ks));
+        if outcome.clear_remote {
+            self.remote.set(Vec::new());
+            self.waiting.set(0);
+        }
+        outcome.accept_async
+    }
+}
+
+fn init_search_state(cfg: &GlassSearch) -> SearchState {
+    let default_layer_str = cfg.default_layer.as_ref().map(|s| s.to_string());
+    SearchState {
         layers: cfg.layers.clone(),
+        kernel: stored(KernelSearchState::new(default_layer_str)),
         query: signal(String::new()),
         chosen_layer: signal(cfg.default_layer.clone()),
+        dismissed: signal(false),
         remote: signal(Vec::new()),
         waiting: signal(0),
         highlighted: signal(0),
@@ -195,10 +239,12 @@ fn render_search(cfg: &GlassSearch) -> AnyElement {
         hovered: signal(false),
         rested: signal(false),
         melting: signal(false),
-        host_w: signal(360.0),
+        host_w: signal(276.0),
+        panel_h: signal(HEIGHT_PT),
         shader_ready: signal(false),
+        host_ref: element_ref(),
         input_ref: element_ref(),
-        ctrl: GlassLayerController::new(360.0, HEIGHT_PT, PAD_PT, SEARCH_OPTICS.frost_cover),
+        ctrl: GlassLayerController::new(276.0, HEIGHT_PT, PAD_PT, SEARCH_OPTICS.frost_cover),
         droplets: [
             DropletAnim::new(),
             DropletAnim::new(),
@@ -210,10 +256,16 @@ fn render_search(cfg: &GlassSearch) -> AnyElement {
         on_action: cfg.on_action.clone(),
         on_query_change: cfg.on_query_change.clone(),
         on_layer_change: cfg.on_layer_change.clone(),
-    };
+    }
+}
 
-    let active =
-        computed(move || !state.query.get().is_empty() || state.chosen_layer.get().is_some());
+fn render_search(cfg: &GlassSearch) -> AnyElement {
+    let state = init_search_state(cfg);
+
+    let active = computed(move || {
+        !state.dismissed.get()
+            && (!state.query.get().is_empty() || state.chosen_layer.get().is_some())
+    });
     setup_async_layer_effect(&state, active);
     let results = setup_results_memo(&state, active, cfg.limit);
     let fit_count = setup_droplet_effects(&state, active, cfg.layers_after_ms);
@@ -226,13 +278,17 @@ fn render_search(cfg: &GlassSearch) -> AnyElement {
     let bar_row = build_top_row(cfg, &state, results, is_open, fit_count);
     let dropdown_body = build_dropdown(cfg, &state, results, is_open);
     let droplet_buttons = build_droplet_buttons(&state, fit_count, active);
+    let dismiss_guard = build_outside_dismiss_guard(&state, is_open);
 
     let shader_ready = state.shader_ready;
     let host_w = state.host_w;
     let ctrl = state.ctrl;
-    let hovered = state.hovered;
+    let st_enter = state.clone();
+    let st_leave = state.clone();
+    let host_ref = state.host_ref;
 
     view()
+        .element_ref(&host_ref)
         .relative()
         .when(cfg.full_width, |v| v.w_full())
         .when_some(cfg.max_width, |v, mw| v.max_w(mw))
@@ -243,11 +299,14 @@ fn render_search(cfg: &GlassSearch) -> AnyElement {
                 host_w.set(w);
             }
             ctrl.cx.set(PAD_PT + w * 0.5);
+            ctrl.hx.set(w * 0.5);
             ctrl.unit.set(UNIT_PT_PER_DU);
         })
-        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_enter(move |_: &MouseEvent| {
+            let _ = st_enter.dispatch(SearchEvent::Hover(true));
+        })
         .on_mouse_leave(move |_: &MouseEvent| {
-            hovered.set(false);
+            let _ = st_leave.dispatch(SearchEvent::Hover(false));
             animate_spring(&ctrl.light_mix, 0.0, LIGHT_FADE);
         })
         .on_mouse_move(move |e: &MouseEvent| ctrl.on_mouse_move(e.position))
@@ -278,7 +337,38 @@ fn render_search(cfg: &GlassSearch) -> AnyElement {
                 .child(dropdown_body)
                 .child(droplet_buttons),
         )
+        .child(dismiss_guard)
         .into_element()
+}
+
+fn build_outside_dismiss_guard(state: &SearchState, is_open: Memo<bool>) -> AnyElement {
+    let host_ref = state.host_ref;
+    let host_w = state.host_w;
+    let panel_h = state.panel_h;
+    let st_outside = state.clone();
+    let st_cancel = state.clone();
+    when(
+        move || is_open.get(),
+        move || {
+            let st_outside = st_outside.clone();
+            let st_cancel = st_cancel.clone();
+            overlay()
+                .anchor(&host_ref)
+                .placement(Placement::Bottom)
+                .align(Align::Start)
+                .offset(px(-HEIGHT_PT))
+                .w(move || px(host_w.get()))
+                .h(move || px(panel_h.get().max(HEIGHT_PT)))
+                .pointer_events(PointerEvents::BoxNone)
+                .on_press_outside(move |_: &Point<Points>| {
+                    let _ = st_outside.dispatch(SearchEvent::DismissOutside);
+                })
+                .on_cancel(move || {
+                    let _ = st_cancel.dispatch(SearchEvent::DismissOutside);
+                })
+        },
+    )
+    .into_element()
 }
 
 fn setup_async_layer_effect(state: &SearchState, active: Memo<bool>) {
@@ -365,14 +455,7 @@ fn setup_droplet_effects(
 ) -> Memo<usize> {
     let total_layers = state.layers.len();
     let host_w = state.host_w;
-    let fit_count = computed(move || {
-        if total_layers <= 1 {
-            return 0;
-        }
-        let max_fit = ((host_w.get() - BODY_MIN_PT) / (HEIGHT_PT + DROP_GAP_PT)).floor() as isize;
-        let fit = max_fit.clamp(0, MAX_DROPLETS as isize) as usize;
-        if fit < 2 { 0 } else { fit.min(total_layers) }
-    });
+    let fit_count = computed(move || droplet_fit_count(host_w.get(), total_layers));
 
     let focused = state.focused;
     let hovered = state.hovered;
@@ -450,6 +533,7 @@ fn setup_height_effect(
 ) {
     let ctrl = state.ctrl;
     let host_h = state.host_h;
+    let panel_h = state.panel_h;
     let melting = state.melting;
     let chosen_layer = state.chosen_layer;
     let waiting = state.waiting;
@@ -475,6 +559,7 @@ fn setup_height_effect(
         } else {
             HEIGHT_PT
         };
+        panel_h.set(target_h);
         let opening = open && !was_open.replace(open);
         if !open {
             was_open.replace(false);
@@ -505,6 +590,10 @@ fn setup_keyboard_effect(
     let on_action = state.on_action.clone();
     let on_query = state.on_query_change.clone();
     let on_layer = state.on_layer_change.clone();
+    let st_esc = state.clone();
+    let st_enter = state.clone();
+    let st_tab = state.clone();
+    let st_bs = state.clone();
 
     effect(move || {
         if !focused.get() {
@@ -523,43 +612,28 @@ fn setup_keyboard_effect(
             }
         });
         let q_tab = on_query.clone();
+        let st_t = st_tab.clone();
         bind_search_key("tab", false, move || {
-            accept_completion(query, results, q_tab.as_ref());
-        });
-        let q_right = on_query.clone();
-        bind_search_key("right", false, move || {
-            accept_completion(query, results, q_right.as_ref());
-        });
-        let q_bs = on_query.clone();
-        let l_bs = on_layer.clone();
-        bind_search_key("backspace", false, move || {
-            if query.get_untracked().is_empty() && chosen_layer.get_untracked().is_some() {
-                chosen_layer.set(None);
-                if let Some(cb) = &l_bs {
-                    cb(None);
-                }
-                if let Some(cb) = &q_bs {
-                    cb(String::new());
-                }
-            }
+            accept_completion(&st_t, results, q_tab.as_ref());
         });
         let q_esc = on_query.clone();
         let l_esc = on_layer.clone();
+        let st_e = st_esc.clone();
         bind_search_key("escape", false, move || {
-            if !query.get_untracked().is_empty() {
-                query.set(String::new());
+            let had_query = !query.get_untracked().is_empty();
+            let had_layer = chosen_layer.get_untracked().is_some();
+            let _ = st_e.dispatch(SearchEvent::Escape);
+            if had_query {
                 if let Some(cb) = &q_esc {
                     cb(String::new());
                 }
-            } else if chosen_layer.get_untracked().is_some() {
-                chosen_layer.set(None);
-                if let Some(cb) = &l_esc {
-                    cb(None);
-                }
+            } else if had_layer && let Some(cb) = &l_esc {
+                cb(None);
             }
         });
         let act_enter = on_action.clone();
         let q_enter = on_query.clone();
+        let st_ent = st_enter.clone();
         bind_search_key("enter", false, move || {
             if !is_open.get_untracked() {
                 return;
@@ -567,7 +641,29 @@ fn setup_keyboard_effect(
             let idx = highlighted.get_untracked();
             let row = results.with_untracked(|(rows, _)| rows.get(idx).cloned());
             if let Some(row) = row {
-                activate_row(&row, query, act_enter.as_ref(), q_enter.as_ref());
+                activate_row(&row, &st_ent, act_enter.as_ref(), q_enter.as_ref());
+            }
+        });
+    });
+
+    let q_bs = state.on_query_change.clone();
+    let l_bs = state.on_layer_change.clone();
+    effect(move || {
+        let pop_chip_ready =
+            focused.get() && query.get().is_empty() && chosen_layer.get().is_some();
+        if !pop_chip_ready {
+            return;
+        }
+        let q_bs = q_bs.clone();
+        let l_bs = l_bs.clone();
+        let st_b = st_bs.clone();
+        bind_search_key("backspace", false, move || {
+            let _ = st_b.dispatch(SearchEvent::SelectLayer(None));
+            if let Some(cb) = &l_bs {
+                cb(None);
+            }
+            if let Some(cb) = &q_bs {
+                cb(String::new());
             }
         });
     });
@@ -587,18 +683,18 @@ fn bind_search_key(keystroke: &str, repeat: bool, handler: impl Fn() + 'static) 
 }
 
 fn accept_completion(
-    query: Signal<String>,
+    state: &SearchState,
     results: Memo<(Vec<RankedRow>, Vec<GlassSearchLayer>)>,
     on_query: Option<&QueryCallback>,
 ) {
-    let q = query.get_untracked();
+    let q = state.query.get_untracked();
     let completed = results.with_untracked(|(rows, _)| {
         let top = rows.first()?;
         let (rest, _) = completion_for(Some(top), &q)?;
         Some(format!("{q}{rest}"))
     });
     if let Some(next) = completed {
-        query.set(next.clone());
+        let _ = state.dispatch(SearchEvent::QueryChanged(next.clone()));
         if let Some(cb) = on_query {
             cb(next);
         }
@@ -607,7 +703,7 @@ fn accept_completion(
 
 fn activate_row(
     row: &RankedRow,
-    query: Signal<String>,
+    state: &SearchState,
     on_action: Option<&ActionCallback>,
     on_query: Option<&QueryCallback>,
 ) {
@@ -622,7 +718,7 @@ fn activate_row(
             layer_label: row.layer.label.clone(),
         });
     }
-    query.set(String::new());
+    let _ = state.dispatch(SearchEvent::ActivateItem);
     if let Some(cb) = on_query {
         cb(String::new());
     }
@@ -644,6 +740,7 @@ fn build_top_row(
     let input_ref = state.input_ref;
     let layers = state.layers.clone();
     let on_layer = state.on_layer_change.clone();
+    let st_chip = state.clone();
 
     let apart_sig = computed(move || {
         (focused.get() || hovered.get())
@@ -664,7 +761,7 @@ fn build_top_row(
         .pl(px(16.0))
         .style_with(move |s| {
             let pad_r = if apart_sig.get() {
-                fit_count.get() as f32 * (HEIGHT_PT + DROP_GAP_PT) + 8.0
+                fit_count.get() as f32 * (DROPLET_SIZE_PT + DROP_GAP_PT) + 8.0
             } else {
                 14.0
             };
@@ -682,7 +779,14 @@ fn build_top_row(
         )
         .child(when(
             move || active_layer_obj.get().is_some(),
-            move || render_chosen_chip(active_layer_obj, chosen_layer, input_ref, on_layer.clone()),
+            move || {
+                render_chosen_chip(
+                    active_layer_obj,
+                    st_chip.clone(),
+                    input_ref,
+                    on_layer.clone(),
+                )
+            },
         ))
         .child(build_top_input_field(cfg, state, results, is_open))
         .child(when(
@@ -706,7 +810,6 @@ fn build_top_input_field(
     is_open: Memo<bool>,
 ) -> AnyElement {
     let query = state.query;
-    let focused = state.focused;
     let input_ref = state.input_ref;
     let placeholder = cfg.placeholder.clone();
     let label = cfg.label.clone();
@@ -714,6 +817,10 @@ fn build_top_input_field(
     let on_query_sub = on_query.clone();
     let on_action = state.on_action.clone();
     let highlighted = state.highlighted;
+    let st_focus = state.clone();
+    let st_blur = state.clone();
+    let st_change = state.clone();
+    let st_submit = state.clone();
     let comp_memo = computed(move || {
         let q = query.get();
         results.with(|(rows, _)| completion_for(rows.first(), &q))
@@ -738,10 +845,14 @@ fn build_top_input_field(
                 .value(query)
                 .placeholder(computed(move || placeholder.get().to_string()))
                 .label(label)
-                .on_focus(move || focused.set(true))
-                .on_blur(move || focused.set(false))
+                .on_focus(move || {
+                    let _ = st_focus.dispatch(SearchEvent::Focus);
+                })
+                .on_blur(move || {
+                    let _ = st_blur.dispatch(SearchEvent::Blur);
+                })
                 .on_change(move |next: &str| {
-                    query.set(next.to_owned());
+                    let _ = st_change.dispatch(SearchEvent::QueryChanged(next.to_owned()));
                     if let Some(cb) = &on_query {
                         cb(next.to_owned());
                     }
@@ -753,7 +864,7 @@ fn build_top_input_field(
                     let idx = highlighted.get_untracked();
                     let row = results.with_untracked(|(rows, _)| rows.get(idx).cloned());
                     if let Some(row) = row {
-                        activate_row(&row, query, on_action.as_ref(), on_query_sub.as_ref());
+                        activate_row(&row, &st_submit, on_action.as_ref(), on_query_sub.as_ref());
                     }
                 }),
         )
@@ -799,7 +910,7 @@ fn build_top_input_field(
 
 fn render_chosen_chip(
     active_layer_obj: Memo<Option<GlassSearchLayer>>,
-    chosen_layer: Signal<Option<SharedString>>,
+    state: SearchState,
     input_ref: ElementRef,
     on_layer: Option<LayerCallback>,
 ) -> AnyElement {
@@ -815,7 +926,7 @@ fn render_chosen_chip(
         .role(AccessibilityRole::Button)
         .label(move || active_layer_obj.get().map(|l| l.label).unwrap_or_default())
         .on_press(move || {
-            chosen_layer.set(None);
+            let _ = state.dispatch(SearchEvent::SelectLayer(None));
             if let Some(cb) = &on_layer {
                 cb(None);
             }
@@ -850,12 +961,12 @@ fn build_dropdown(
     let chosen_layer = state.chosen_layer;
     let waiting = state.waiting;
     let highlighted = state.highlighted;
-    let query = state.query;
     let input_ref = state.input_ref;
     let empty_text = cfg.empty_text.clone();
     let on_action = state.on_action.clone();
     let on_query = state.on_query_change.clone();
     let on_layer = state.on_layer_change.clone();
+    let st_drop = state.clone();
 
     when(
         move || is_open.get() && !melting.get(),
@@ -864,6 +975,8 @@ fn build_dropdown(
             let on_query = on_query.clone();
             let on_layer = on_layer.clone();
             let empty_text = empty_text.clone();
+            let st_row_outer = st_drop.clone();
+            let st_chip_outer = st_drop.clone();
             view()
                 .w_full()
                 .flex_col()
@@ -872,13 +985,16 @@ fn build_dropdown(
                     move || {
                         chosen_layer.get().is_none() && results.with(|(_, chips)| chips.len() > 1)
                     },
-                    move || render_chip_bar(results, chosen_layer, input_ref, on_layer.clone()),
+                    move || {
+                        render_chip_bar(results, st_chip_outer.clone(), input_ref, on_layer.clone())
+                    },
                 ))
                 .child(when(
                     move || results.with(|(rows, _)| !rows.is_empty()),
                     move || {
                         let on_action = on_action.clone();
                         let on_query = on_query.clone();
+                        let st_row = st_row_outer.clone();
                         view().p(px(6.0)).flex_col().gap(px(2.0)).child(each(
                             move || {
                                 let show_layer = chosen_layer.get().is_none();
@@ -897,7 +1013,7 @@ fn build_dropdown(
                                     &row,
                                     show_layer,
                                     highlighted,
-                                    query,
+                                    st_row.clone(),
                                     on_action.clone(),
                                     on_query.clone(),
                                 )
@@ -922,7 +1038,7 @@ fn build_dropdown(
 
 fn render_chip_bar(
     results: Memo<(Vec<RankedRow>, Vec<GlassSearchLayer>)>,
-    chosen_layer: Signal<Option<SharedString>>,
+    state: SearchState,
     input_ref: ElementRef,
     on_layer: Option<LayerCallback>,
 ) -> AnyElement {
@@ -939,6 +1055,7 @@ fn render_chip_bar(
                 let layer = layer_sig.get_untracked();
                 let val = layer.value.clone();
                 let on_layer = on_layer.clone();
+                let st_chip = state.clone();
                 view()
                     .h(px(28.0))
                     .px(px(10.0))
@@ -951,7 +1068,7 @@ fn render_chip_bar(
                     .role(AccessibilityRole::Button)
                     .label(layer.label.clone())
                     .on_press(move || {
-                        chosen_layer.set(Some(val.clone()));
+                        let _ = st_chip.dispatch(SearchEvent::SelectLayer(Some(val.to_string())));
                         if let Some(cb) = &on_layer {
                             cb(Some(val.clone()));
                         }
@@ -975,7 +1092,7 @@ fn render_result_row(
     row: &RankedRow,
     show_layer: bool,
     highlighted: Signal<usize>,
-    query: Signal<String>,
+    state: SearchState,
     on_action: Option<ActionCallback>,
     on_query: Option<QueryCallback>,
 ) -> AnyElement {
@@ -1006,7 +1123,12 @@ fn render_result_row(
         })
         .on_mouse_enter(move |_: &MouseEvent| highlighted.set(idx))
         .on_press(move || {
-            activate_row(&row_for_press, query, on_action.as_ref(), on_query.as_ref());
+            activate_row(
+                &row_for_press,
+                &state,
+                on_action.as_ref(),
+                on_query.as_ref(),
+            );
         })
         .child(
             view()
@@ -1056,16 +1178,17 @@ fn build_droplet_buttons(
     let focused = state.focused;
     let hovered = state.hovered;
     let rested = state.rested;
-    let chosen_layer = state.chosen_layer;
     let input_ref = state.input_ref;
     let shader_ready = state.shader_ready;
     let layers = state.layers.clone();
     let droplets = state.droplets;
     let on_layer = state.on_layer_change.clone();
+    let st_drop_btn = state.clone();
 
     let apart = computed(move || {
         (focused.get() || hovered.get()) && !active.get() && rested.get() && fit_count.get() > 0
     });
+    let droplet_top = (HEIGHT_PT - DROPLET_SIZE_PT) * 0.5;
 
     view()
         .absolute()
@@ -1088,17 +1211,18 @@ fn build_droplet_buttons(
             move |entry_sig, _| {
                 let (idx, total, layer) = entry_sig.get_untracked();
                 let d = droplets.get(idx).copied().unwrap_or_else(DropletAnim::new);
-                let right_pt =
-                    total.saturating_sub(1).saturating_sub(idx) as f32 * (HEIGHT_PT + DROP_GAP_PT);
+                let right_pt = total.saturating_sub(1).saturating_sub(idx) as f32
+                    * (DROPLET_SIZE_PT + DROP_GAP_PT);
                 let val = layer.value.clone();
                 let on_layer = on_layer.clone();
+                let st_btn = st_drop_btn.clone();
 
                 view()
                     .absolute()
-                    .top(px(0.0))
+                    .top(px(droplet_top))
                     .right(px(right_pt))
-                    .w(px(HEIGHT_PT))
-                    .h(px(HEIGHT_PT))
+                    .w(px(DROPLET_SIZE_PT))
+                    .h(px(DROPLET_SIZE_PT))
                     .rounded_full()
                     .items_center()
                     .justify_center()
@@ -1125,7 +1249,7 @@ fn build_droplet_buttons(
                         if !apart.get_untracked() {
                             return;
                         }
-                        chosen_layer.set(Some(val.clone()));
+                        let _ = st_btn.dispatch(SearchEvent::SelectLayer(Some(val.to_string())));
                         if let Some(cb) = &on_layer {
                             cb(Some(val.clone()));
                         }
@@ -1135,7 +1259,7 @@ fn build_droplet_buttons(
                         view()
                             .bind_opacity(&d.icon_opacity)
                             .bind_scale(&d.icon_scale)
-                            .child(icon(layer.icon, 20.0).text_color(foreground)),
+                            .child(icon(layer.icon, 16.0).text_color(foreground)),
                     )
                     .into_element()
             },

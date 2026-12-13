@@ -27,22 +27,24 @@ type TextCallback = Rc<dyn Fn(String)>;
 type UnitCallback = Rc<dyn Fn()>;
 type ShownCallback = Rc<dyn Fn(bool)>;
 
-const PAD_PT: f32 = 24.0;
+const PAD_PT: f32 = 18.0;
 const APART_FACTOR: f32 = 1.25;
 const FOLLOW_OFFSET_PT: f32 = 6.0;
 
 const INPUT_OPTICS: GlassOptics = GlassOptics {
-    saturation: 1.55,
+    refract: 12.0,
+    saturation: 1.45,
     rim: 0.56,
     inner: 0.08,
-    top_refl: 0.20,
-    caustic: 0.06,
+    top_refl: 0.18,
+    caustic: 0.05,
     shadow: 0.14,
-    shadow_soft: 28.0,
-    shadow_offset: 14.0,
+    shadow_soft: 24.0,
+    shadow_offset: 12.0,
     shadow_flush: 1.0,
-    mirror_line: 0.25,
-    mirror_band: 0.20,
+    mirror_line: 0.18,
+    mirror_band: 0.14,
+    mirror_reach: 16.0,
     border_width: 0.85,
     border_alpha: 0.22,
     ..GlassOptics::FROSTED
@@ -1004,13 +1006,11 @@ fn animate_pill_enter(y: AnimatedValue, scale: AnimatedValue, opacity: AnimatedV
     y.set(8.0);
     scale.set(0.94);
     opacity.set(0.0);
-    drop(request_animation_frame(move |_| {
-        let omega = std::f32::consts::TAU / (0.2 * 1.2);
-        let spring = spring_omega_zeta(omega, 0.8);
-        animate_raw_spring(&y, 0.0, spring);
-        animate_raw_spring(&scale, 1.0, spring);
-        animate_timing(&opacity, 1.0, 180.0, Easing::EaseOut);
-    }));
+    let omega = std::f32::consts::TAU / (0.2 * 1.2);
+    let spring = spring_omega_zeta(omega, 0.8);
+    animate_raw_spring(&y, 0.0, spring);
+    animate_raw_spring(&scale, 1.0, spring);
+    animate_timing(&opacity, 1.0, 180.0, Easing::EaseOut);
 }
 
 fn animate_pill_exit(
